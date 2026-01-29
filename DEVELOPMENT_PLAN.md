@@ -5,10 +5,12 @@
 2. [Database Design](#2-database-design)
 3. [Backend Development](#3-backend-development)
 4. [Frontend Development](#4-frontend-development)
-5. [AI Integratie](#5-ai-integratie)
-6. [Boekhoudpakket Integraties](#6-boekhoudpakket-integraties)
-7. [Import/Export Functionaliteit](#7-importexport-functionaliteit)
-8. [Security & Authentication](#8-security--authentication)
+5. [AI Integratie (OpenRouter)](#5-ai-integratie-openrouter)
+6. [Document Conversie Pipeline](#6-document-conversie-pipeline)
+7. [Boekhoudpakket Integraties](#7-boekhoudpakket-integraties)
+8. [Import/Export Functionaliteit](#8-importexport-functionaliteit)
+9. [Security & Authentication](#9-security--authentication)
+10. [Monitoring & Operations](#10-monitoring--operations)
 
 ---
 
@@ -21,100 +23,190 @@
 │                        FRONTEND                                  │
 │  React/Next.js 14 + TypeScript + TailwindCSS + Shadcn/UI        │
 │  PDF Viewer: react-pdf + PDF.js                                  │
-│  State Management: Zustand/TanStack Query                        │
+│  State Management: Zustand + TanStack Query                      │
+│  Real-time: Server-Sent Events (SSE)                             │
 └─────────────────────────────────────────────────────────────────┘
                               │
                               ▼
 ┌─────────────────────────────────────────────────────────────────┐
 │                      API GATEWAY                                 │
-│  Next.js API Routes / Express.js                                 │
-│  Authentication: NextAuth.js / Clerk                             │
-│  Rate Limiting & Validation                                      │
+│  Next.js API Routes (App Router)                                 │
+│  Authentication: NextAuth.js v5                                  │
+│  Rate Limiting: Upstash Ratelimit                                │
+│  Validation: Zod                                                 │
 └─────────────────────────────────────────────────────────────────┘
                               │
                               ▼
 ┌─────────────────────────────────────────────────────────────────┐
-│                       BACKEND                                    │
-│  Node.js + TypeScript / .NET Core (indien ASP.NET preferred)    │
-│  ORM: Prisma / Entity Framework                                  │
-│  Queue: Bull/BullMQ (Redis) voor async processing               │
+│                       BACKEND SERVICES                           │
+│  Node.js + TypeScript                                            │
+│  ORM: Prisma                                                     │
+│  Queue: BullMQ (Redis)                                           │
+│  Document Processing: Sharp, pdf-lib, mammoth, xlsx              │
 └─────────────────────────────────────────────────────────────────┘
                               │
               ┌───────────────┼───────────────┐
               ▼               ▼               ▼
 ┌──────────────────┐ ┌──────────────────┐ ┌──────────────────┐
-│   PostgreSQL     │ │     Redis        │ │   Blob Storage   │
-│   Primary DB     │ │   Cache/Queue    │ │   S3/Azure Blob  │
+│   PostgreSQL     │ │     Redis        │ │   S3/MinIO       │
+│   Primary DB     │ │   Cache/Queue    │ │   File Storage   │
 └──────────────────┘ └──────────────────┘ └──────────────────┘
                               │
                               ▼
 ┌─────────────────────────────────────────────────────────────────┐
 │                    EXTERNAL SERVICES                             │
+│  ┌─────────────────────────────────────────────────────────┐    │
+│  │                   OPENROUTER.AI                          │    │
+│  │  ┌─────────────────┐    ┌─────────────────────────────┐ │    │
+│  │  │ Relation Model  │    │ Full Processing Model       │ │    │
+│  │  │ (configurabel)  │    │ (configurabel)              │ │    │
+│  │  │ bijv. flash     │    │ bijv. gemini-2.5-pro        │ │    │
+│  │  └─────────────────┘    └─────────────────────────────┘ │    │
+│  └─────────────────────────────────────────────────────────┘    │
 │  ┌──────────────┐  ┌──────────────┐  ┌──────────────────────┐   │
-│  │ OpenRouter/  │  │ Exact Online │  │ Twinfield / E-Boekh. │   │
-│  │ Gemini API   │  │     API      │  │        API           │   │
+│  │ Exact Online │  │  Twinfield   │  │    E-Boekhouden      │   │
+│  │     API      │  │     API      │  │        API           │   │
 │  └──────────────┘  └──────────────┘  └──────────────────────┘   │
+│  ┌──────────────┐  ┌──────────────┐                             │
+│  │  KvK API     │  │  ECB Rates   │                             │
+│  └──────────────┘  └──────────────┘                             │
 └─────────────────────────────────────────────────────────────────┘
 ```
 
-### 1.2 Data Flow Diagram
+### 1.2 AI Processing Flow (OpenRouter)
 
 ```
-┌─────────────┐     ┌─────────────┐     ┌─────────────────────┐
-│   Upload    │────▶│  Document   │────▶│ AI Step 1:          │
-│  (PDF/IMG)  │     │   Storage   │     │ Relatie Extractie   │
-└─────────────┘     └─────────────┘     │ (simpel model)      │
-                                        └──────────┬──────────┘
-                                                   │
-                    ┌──────────────────────────────┘
-                    ▼
 ┌─────────────────────────────────────────────────────────────────┐
-│                 AI Step 2: Volledige Verwerking                 │
-│  ┌───────────────────────────────────────────────────────────┐  │
-│  │ Prompt Hiërarchie (samengevoegd):                         │  │
-│  │ 1. System Prompt (admin only)                             │  │
-│  │ 2. + Klant Prompt (per tenant/klant)                      │  │
-│  │ 3. + Administratie Prompt (per administratie)             │  │
-│  │ 4. + Relatie Prompt (per crediteur/debiteur)              │  │
-│  │                                                           │  │
-│  │ Prioriteit bij conflict: Relatie > Admin > Klant > System │  │
-│  └───────────────────────────────────────────────────────────┘  │
+│                    DOCUMENT UPLOAD                               │
+│  Ondersteunde formaten: PDF, JPG, JPEG, PNG, DOCX, XLSX         │
 └─────────────────────────────────────────────────────────────────┘
-                                        │
-                                        ▼
+                              │
+                              ▼
 ┌─────────────────────────────────────────────────────────────────┐
-│              Boekingsvoorstel (AI JSON Output)                   │
-│  ┌───────────────────────────────────────────────────────────┐  │
-│  │ - seller_information                                      │  │
-│  │ - buyer_information                                       │  │
-│  │ - invoice_details                                         │  │
-│  │ - financials (regels, btw, grootboek)                     │  │
-│  └───────────────────────────────────────────────────────────┘  │
+│               DOCUMENT CONVERSIE PIPELINE                        │
+│  ┌────────────┐  ┌────────────┐  ┌────────────┐  ┌──────────┐  │
+│  │    PDF     │  │   Images   │  │    DOCX    │  │   XLSX   │  │
+│  │  (native)  │  │ (optimize) │  │ (→ PDF)    │  │ (→ PDF)  │  │
+│  └────────────┘  └────────────┘  └────────────┘  └──────────┘  │
+│                              │                                   │
+│                              ▼                                   │
+│                    ┌──────────────────┐                         │
+│                    │  Unified Format  │                         │
+│                    │  (PDF/Images)    │                         │
+│                    └──────────────────┘                         │
 └─────────────────────────────────────────────────────────────────┘
-                                        │
-                    ┌───────────────────┴───────────────────┐
-                    ▼                                       ▼
-        ┌─────────────────────┐                 ┌─────────────────────┐
-        │ Te Controleren      │                 │ Concept (hoge conf.)│
-        │ (lage confidence)   │                 │ Auto-goedkeuring?   │
-        └─────────────────────┘                 └─────────────────────┘
-                    │                                       │
-                    └───────────────────┬───────────────────┘
-                                        ▼
-                            ┌─────────────────────┐
-                            │   Autorisatie Flow  │
-                            └─────────────────────┘
-                                        │
-                                        ▼
-                            ┌─────────────────────┐
-                            │    Export naar      │
-                            │   Boekhoudpakket    │
-                            └─────────────────────┘
-                                        │
-                                        ▼
-                            ┌─────────────────────┐
-                            │      Archief        │
-                            └─────────────────────┘
+                              │
+                              ▼
+┌─────────────────────────────────────────────────────────────────┐
+│              STAP 1: RELATIE EXTRACTIE (Snel Model)             │
+│  ┌─────────────────────────────────────────────────────────┐    │
+│  │ OpenRouter API → Configurabel Model                      │    │
+│  │ Default: google/gemini-flash-1.5                         │    │
+│  │ Admin kan wijzigen naar: gpt-4o-mini, claude-3-haiku    │    │
+│  │                                                          │    │
+│  │ Simpele prompt:                                          │    │
+│  │ "Extraheer de naam van de verkoper/leverancier"          │    │
+│  │                                                          │    │
+│  │ Output: { "seller_name": "...", "confidence": 0-100 }    │    │
+│  └─────────────────────────────────────────────────────────┘    │
+└─────────────────────────────────────────────────────────────────┘
+                              │
+                              ▼
+┌─────────────────────────────────────────────────────────────────┐
+│                    RELATIE MATCHING                              │
+│  ┌─────────────────────────────────────────────────────────┐    │
+│  │ 1. Exacte match op naam                                  │    │
+│  │ 2. Fuzzy match (Jaro-Winkler ≥ 0.85)                    │    │
+│  │ 3. Match op KVK/BTW nummer (indien in response)          │    │
+│  │ 4. Match op IBAN (indien in response)                    │    │
+│  │                                                          │    │
+│  │ Resultaat: Relatie gevonden? → Laad relatie prompt       │    │
+│  │           Geen match? → Nieuwe relatie aanmaken later    │    │
+│  └─────────────────────────────────────────────────────────┘    │
+└─────────────────────────────────────────────────────────────────┘
+                              │
+                              ▼
+┌─────────────────────────────────────────────────────────────────┐
+│           STAP 2: VOLLEDIGE VERWERKING (Krachtig Model)         │
+│  ┌─────────────────────────────────────────────────────────┐    │
+│  │ OpenRouter API → Configurabel Model                      │    │
+│  │ Default: google/gemini-2.5-pro-preview                   │    │
+│  │ Admin kan wijzigen naar: gpt-4o, claude-3.5-sonnet      │    │
+│  │                                                          │    │
+│  │ ┌─────────────────────────────────────────────────────┐ │    │
+│  │ │         PROMPT HIËRARCHIE (Samengevoegd)            │ │    │
+│  │ │                                                     │ │    │
+│  │ │ [SYSTEM INSTRUCTIES - BASIS]                        │ │    │
+│  │ │ {system_prompt}  ← Admin only, bevat volledige      │ │    │
+│  │ │                    boekhoudlogica en JSON schema    │ │    │
+│  │ │                                                     │ │    │
+│  │ │ [KLANT-SPECIFIEKE INSTRUCTIES]                      │ │    │
+│  │ │ Prioriteit: Voorrang op system prompt               │ │    │
+│  │ │ {tenant_prompt}                                     │ │    │
+│  │ │                                                     │ │    │
+│  │ │ [ADMINISTRATIE-SPECIFIEKE INSTRUCTIES]              │ │    │
+│  │ │ Prioriteit: Voorrang op klant prompt                │ │    │
+│  │ │ {administration_prompt}                             │ │    │
+│  │ │                                                     │ │    │
+│  │ │ [RELATIE-SPECIFIEKE INSTRUCTIES]                    │ │    │
+│  │ │ Prioriteit: HOOGSTE - Voorrang op alle andere       │ │    │
+│  │ │ {relation_prompt}  ← Alleen als relatie gevonden    │ │    │
+│  │ └─────────────────────────────────────────────────────┘ │    │
+│  │                                                          │    │
+│  │ + Variabelen substitutie:                                │    │
+│  │   {{admin_name}}, {{vat_codes}}, {{ledger_accounts}}     │    │
+│  │   {{payment_conditions}}, {{noBTW}}, {{journal_name}}    │    │
+│  └─────────────────────────────────────────────────────────┘    │
+└─────────────────────────────────────────────────────────────────┘
+                              │
+                              ▼
+┌─────────────────────────────────────────────────────────────────┐
+│              BOEKINGSVOORSTEL (AI JSON Output)                   │
+│  ┌─────────────────────────────────────────────────────────┐    │
+│  │ {                                                        │    │
+│  │   "isInvoice": true,                                     │    │
+│  │   "isRightJournal": true,                                │    │
+│  │   "isReadable": true,                                    │    │
+│  │   "seller_information": { name, address, kvk, iban },    │    │
+│  │   "buyer_information": { ... },                          │    │
+│  │   "invoice_details": { date, due_date, number, ... },    │    │
+│  │   "financials": {                                        │    │
+│  │     "currency": "EUR",                                   │    │
+│  │     "total_net_amount": { value, confidence },           │    │
+│  │     "total_vat_amount": { value, confidence },           │    │
+│  │     "grand_total": { value, confidence },                │    │
+│  │     "suggested_ledger_account": { code, desc, conf },    │    │
+│  │     "invoice_lines": [                                   │    │
+│  │       { description, net_amount, vat_amount,             │    │
+│  │         vat_rate, suggested_vat_code,                    │    │
+│  │         suggested_ledger_account, reasoning }            │    │
+│  │     ]                                                    │    │
+│  │   }                                                      │    │
+│  │ }                                                        │    │
+│  └─────────────────────────────────────────────────────────┘    │
+└─────────────────────────────────────────────────────────────────┘
+                              │
+                    ┌─────────┴─────────┐
+                    ▼                   ▼
+        ┌─────────────────┐   ┌─────────────────┐
+        │  Lage Confidence│   │ Hoge Confidence │
+        │  → Te Controleren│   │ → Concept       │
+        └─────────────────┘   └─────────────────┘
+                    │                   │
+                    └─────────┬─────────┘
+                              ▼
+                 ┌─────────────────────┐
+                 │ Gebruiker Review    │
+                 │ (Boekingsscherm)    │
+                 └─────────────────────┘
+                              │
+                              ▼
+                 ┌─────────────────────┐
+                 │  ML Feedback Loop   │
+                 │  (Correcties opslaan│
+                 │   voor toekomstige  │
+                 │   verwerking)       │
+                 └─────────────────────┘
 ```
 
 ---
@@ -128,30 +220,33 @@
 │                              MULTI-TENANT STRUCTURE                          │
 ├─────────────────────────────────────────────────────────────────────────────┤
 │                                                                              │
-│  ┌──────────────┐         ┌──────────────┐         ┌──────────────┐         │
-│  │   Tenant     │ 1───n   │    User      │ n───m   │    Role      │         │
-│  │  (Klant)     │─────────│              │─────────│              │         │
-│  └──────────────┘         └──────────────┘         └──────────────┘         │
+│  ┌───────────────┐       ┌──────────────┐       ┌──────────────┐            │
+│  │   Tenant      │ 1───n │    User      │ n───m │    Role      │            │
+│  │  (Klant/      │───────│              │───────│              │            │
+│  │   Kantoor)    │       └──────────────┘       └──────────────┘            │
+│  └───────────────┘                                                          │
 │         │                                                                    │
 │         │ 1                                                                  │
 │         │                                                                    │
 │         n                                                                    │
-│  ┌──────────────┐                                                           │
-│  │Administration│ (Administratie per Klant)                                 │
-│  └──────────────┘                                                           │
-│         │                                                                    │
-│         │ 1                                                                  │
+│  ┌───────────────┐       ┌──────────────────────────────────────┐           │
+│  │Administration │       │          AI CONFIGURATION            │           │
+│  │(Administratie)│──────▶│  - relationExtractionModel           │           │
+│  └───────────────┘       │  - fullProcessingModel               │           │
+│         │                │  - customPrompt                       │           │
+│         │ 1              └──────────────────────────────────────┘           │
 │         │                                                                    │
 │    ┌────┴────┬────────────┬────────────┬────────────┐                       │
 │    n         n            n            n            n                        │
 │ ┌──────┐ ┌──────┐ ┌──────────┐ ┌──────────┐ ┌──────────────┐               │
 │ │Relatie│ │Ledger│ │ TaxCode  │ │PaymentC. │ │ CostCenter   │               │
+│ │(+prompt)│ │Account│ │          │ │          │ │              │               │
 │ └──────┘ └──────┘ └──────────┘ └──────────┘ └──────────────┘               │
 │    │                                                                         │
 │    │ 1                                                                       │
 │    n                                                                         │
 │ ┌──────────────┐                                                            │
-│ │  Document    │                                                            │
+│ │  Document    │ ←─── Conversie metadata (original type, converted)         │
 │ └──────────────┘                                                            │
 │    │                                                                         │
 │    │ 1                                                                       │
@@ -162,6 +257,40 @@
 │ └──────────────┘        └──────────────┘                                    │
 │                                                                              │
 └─────────────────────────────────────────────────────────────────────────────┘
+```
+
+### 2.2 AI Configuration Model (NIEUW)
+
+```prisma
+model AIConfiguration {
+  id                      String   @id @default(cuid())
+
+  // Scope - één van deze is gevuld
+  globalConfig            Boolean  @default(false)  // System-wide default
+  tenantId                String?  @unique
+  tenant                  Tenant?  @relation(fields: [tenantId], references: [id])
+
+  // OpenRouter Settings
+  openRouterApiKey        String?  @db.Text  // Encrypted, optional override
+
+  // Model Configuratie
+  relationExtractionModel String   @default("google/gemini-flash-1.5")
+  fullProcessingModel     String   @default("google/gemini-2.5-pro-preview")
+
+  // Fallback Models (bij rate limit of errors)
+  fallbackModels          Json     @default("[]")
+
+  // Rate Limiting
+  maxRequestsPerMinute    Int      @default(60)
+  maxTokensPerRequest     Int      @default(100000)
+
+  // Cost Controls
+  maxCostPerDocument      Decimal? @db.Decimal(10, 4)  // In USD
+  monthlyBudget           Decimal? @db.Decimal(10, 2)
+
+  createdAt               DateTime @default(now())
+  updatedAt               DateTime @updatedAt
+}
 ```
 
 ---
@@ -187,43 +316,63 @@
 
 □ 1.1.5  Setup environment variabelen structuur
          .env.local, .env.development, .env.production
-         Variabelen: DATABASE_URL, REDIS_URL, AI_API_KEY, etc.
+
+         Variabelen:
+         DATABASE_URL=postgresql://...
+         REDIS_URL=redis://...
+         OPENROUTER_API_KEY=sk-or-...
+         OPENROUTER_BASE_URL=https://openrouter.ai/api/v1
+         S3_BUCKET=bonai-documents
+         S3_REGION=eu-west-1
+         S3_ACCESS_KEY=...
+         S3_SECRET_KEY=...
+         NEXTAUTH_SECRET=...
+         NEXTAUTH_URL=http://localhost:3000
+
+□ 1.1.6  Setup Docker Compose voor local development
+         docker-compose.yml:
+         - PostgreSQL 15
+         - Redis 7
+         - MinIO (S3-compatible)
 ```
 
 #### Subtaak 1.2: Database Setup
 ```
 □ 1.2.1  Installeer en configureer Prisma ORM
-         Command: npm install prisma @prisma/client
+         npm install prisma @prisma/client
 
-□ 1.2.2  Setup PostgreSQL database (lokaal + Docker)
-         docker-compose.yml met postgres + redis services
+□ 1.2.2  Creëer initiële Prisma schema
+         prisma/schema.prisma met basis modellen
 
-□ 1.2.3  Creëer initiële Prisma schema met basis modellen
-         schema.prisma: User, Tenant, Administration
-
-□ 1.2.4  Configureer Prisma migrations
+□ 1.2.3  Configureer Prisma migrations
          npx prisma migrate dev --name init
 
-□ 1.2.5  Setup database seeding script
+□ 1.2.4  Setup database seeding script
          prisma/seed.ts met test data
+
+□ 1.2.5  Configureer Prisma client extensions
+         - Soft delete
+         - Audit logging
+         - Multi-tenant scoping
 ```
 
 #### Subtaak 1.3: Authentication Setup
 ```
 □ 1.3.1  Installeer NextAuth.js v5 (Auth.js)
-         npm install next-auth@beta
+         npm install next-auth@beta @auth/prisma-adapter
 
 □ 1.3.2  Configureer credential provider voor email/password
          app/api/auth/[...nextauth]/route.ts
 
-□ 1.3.3  Implementeer password hashing met bcrypt
+□ 1.3.3  Implementeer password hashing met argon2
+         npm install argon2
          lib/auth/password.ts
 
 □ 1.3.4  Creëer user registration endpoint
          app/api/auth/register/route.ts
 
 □ 1.3.5  Setup JWT token strategie met tenant context
-         Voeg tenantId en role toe aan session
+         Voeg tenantId, role, administrationIds toe aan session
 
 □ 1.3.6  Creëer middleware voor route protection
          middleware.ts met auth checks
@@ -235,25 +384,39 @@
 ```
 □ 2.1.1  Definieer Tenant Prisma model
          model Tenant {
-           id            String   @id @default(cuid())
-           name          String
-           slug          String   @unique
-           systemPrompt  String?  @db.Text  // Admin-only system prompt override
-           customPrompt  String?  @db.Text  // Klant-specifieke prompt
-           settings      Json     @default("{}")
-           createdAt     DateTime @default(now())
-           updatedAt     DateTime @updatedAt
+           id                    String   @id @default(cuid())
+           name                  String   // Klantnaam / Kantoornaam
+           slug                  String   @unique
 
-           users         User[]
-           administrations Administration[]
+           // Prompts
+           customPrompt          String?  @db.Text  // Klant-specifieke prompt
+
+           // Branding (optioneel)
+           logoUrl               String?
+           primaryColor          String?  @default("#0066CC")
+
+           // Settings
+           settings              Json     @default("{}")
+           isActive              Boolean  @default(true)
+
+           createdAt             DateTime @default(now())
+           updatedAt             DateTime @updatedAt
+
+           users                 User[]
+           administrations       Administration[]
+           aiConfiguration       AIConfiguration?
          }
 
 □ 2.1.2  Creëer TenantService class
          lib/services/tenant.service.ts
-         - create(), update(), delete(), findById(), findBySlug()
+         - create(), update(), delete()
+         - findById(), findBySlug()
+         - getUsageStats()
 
 □ 2.1.3  Implementeer tenant context provider
          lib/context/tenant-context.tsx
+         - useTenant() hook
+         - TenantProvider component
 
 □ 2.1.4  Creëer API endpoints voor tenant management
          app/api/tenants/route.ts (GET, POST)
@@ -267,23 +430,40 @@
 ```
 □ 2.2.1  Definieer User Prisma model met tenant relatie
          model User {
-           id            String   @id @default(cuid())
-           email         String   @unique
-           passwordHash  String
-           firstName     String
-           lastName      String
-           role          UserRole @default(USER)
-           tenantId      String
-           tenant        Tenant   @relation(fields: [tenantId], references: [id])
+           id                    String   @id @default(cuid())
+           email                 String   @unique
+           passwordHash          String
+           firstName             String
+           lastName              String
+           avatar                String?
 
-           administrationAccess AdministrationUser[]
+           role                  UserRole @default(USER)
+           tenantId              String
+           tenant                Tenant   @relation(...)
+
+           // Preferences
+           preferences           Json     @default("{}")
+
+           // Security
+           twoFactorEnabled      Boolean  @default(false)
+           twoFactorSecret       String?
+
+           lastLoginAt           DateTime?
+           isActive              Boolean  @default(true)
+
+           createdAt             DateTime @default(now())
+           updatedAt             DateTime @updatedAt
+
+           administrationAccess  AdministrationUser[]
+           documents             Document[]
+           bookings              Booking[]
          }
 
          enum UserRole {
-           SUPER_ADMIN    // Kan system prompt beheren
-           TENANT_ADMIN   // Kan klant prompt beheren
-           ADMIN          // Kan administratie prompts beheren
-           USER           // Standaard gebruiker
+           SUPER_ADMIN    // Bonai platform admin - kan system prompt beheren
+           TENANT_ADMIN   // Kantoor admin - kan klant prompt beheren
+           ADMIN          // Administratie admin - kan admin prompts beheren
+           USER           // Standaard gebruiker - kan boeken
            VIEWER         // Alleen lezen
          }
 
@@ -291,11 +471,20 @@
          lib/services/user.service.ts
 
 □ 2.2.3  Implementeer role-based access control (RBAC)
-         lib/auth/rbac.ts met permission checks
+         lib/auth/rbac.ts
+
+         Permissions per role:
+         SUPER_ADMIN: *, system_prompt:write
+         TENANT_ADMIN: tenant:*, tenant_prompt:write
+         ADMIN: administration:*, admin_prompt:write, relation_prompt:write
+         USER: documents:*, bookings:*
+         VIEWER: documents:read, bookings:read
 
 □ 2.2.4  Creëer user invitation systeem
+         lib/services/invitation.service.ts
          - Invite email versturen
          - Activation link validatie
+         - Role assignment
 
 □ 2.2.5  API endpoints voor user management
          app/api/users/route.ts
@@ -308,39 +497,68 @@
 □ 2.3.1  Definieer Administration Prisma model
          model Administration {
            id                    String   @id @default(cuid())
-           code                  String   // Administratie code
-           name                  String
+           code                  String   // Administratie code (bijv. "001")
+           name                  String   // Bedrijfsnaam
            tenantId              String
-           tenant                Tenant   @relation(fields: [tenantId], references: [id])
+           tenant                Tenant   @relation(...)
 
-           // Prompt configuratie
-           customPrompt          String?  @db.Text
+           // AI Prompt configuratie
+           customPrompt          String?  @db.Text  // Admin-specifieke prompt
            promptVariables       Json     @default("{}")
 
            // Boekhoudpakket koppeling
            accountingSystemType  AccountingSystemType?
-           accountingSystemConfig Json?   // OAuth tokens, credentials, etc.
+           accountingSystemConfig Json?   // OAuth tokens, credentials (encrypted)
+           lastSyncAt            DateTime?
 
-           // Instellingen
-           noBTW                 Boolean  @default(false)
-           sbiDescription        String?
+           // Factuur instellingen
+           noBTW                 Boolean  @default(false)  // Geen BTW administratie
+           sbiCode               String?   // SBI code
+           sbiDescription        String?   // SBI omschrijving
            defaultJournalId      String?
+           defaultCurrency       String   @default("EUR")
+
+           // Contact
+           email                 String?
+           phone                 String?
+           website               String?
+
+           // Adres
+           addressLine1          String?
+           addressLine2          String?
+           postalCode            String?
+           city                  String?
+           countryCode           String?  @default("NL")
+
+           // KvK/BTW
+           kvkNumber             String?
+           vatNumber             String?
+
+           isActive              Boolean  @default(true)
+           createdAt             DateTime @default(now())
+           updatedAt             DateTime @updatedAt
 
            // Relaties
            relations             Relation[]
            ledgerAccounts        LedgerAccount[]
            taxCodes              TaxCode[]
            paymentConditions     PaymentCondition[]
+           costCenters           CostCenter[]
+           costUnits             CostUnit[]
+           journals              Journal[]
            documents             Document[]
            bookings              Booking[]
-
            users                 AdministrationUser[]
+
+           @@unique([tenantId, code])
          }
 
          enum AccountingSystemType {
            EXACT_ONLINE
            TWINFIELD
            E_BOEKHOUDEN
+           SNELSTART
+           YUKI
            MANUAL
          }
 
@@ -352,19 +570,30 @@
            userId           String
            administrationId String
            role             AdminRole @default(USER)
-           user             User      @relation(...)
+
+           user             User         @relation(...)
            administration   Administration @relation(...)
 
+           createdAt        DateTime @default(now())
+
            @@id([userId, administrationId])
+         }
+
+         enum AdminRole {
+           ADMIN
+           USER
+           VIEWER
          }
 
 □ 2.3.4  API endpoints voor administration management
          app/api/administrations/route.ts
          app/api/administrations/[id]/route.ts
-         app/api/administrations/[id]/sync/route.ts (sync met boekhoudpakket)
+         app/api/administrations/[id]/sync/route.ts
+         app/api/administrations/[id]/prompt/route.ts
 
 □ 2.3.5  Implementeer administration context switching
          lib/hooks/useAdministration.ts
+         lib/context/administration-context.tsx
 ```
 
 ### FASE 3: Master Data Models
@@ -378,13 +607,15 @@
            administration          Administration @relation(...)
 
            // Identificatie
-           code                    String   // Relatiecode
-           externalId              String?  // ID in boekhoudpakket
+           code                    String   // Relatiecode in boekhoudpakket
+           externalId              String?  // ID in extern systeem
            type                    RelationType
 
            // Stamgegevens
            name                    String
-           searchName              String?  // Genormaliseerde zoekterm
+           searchName              String?  // Lowercase, geen spaties voor matching
+           legalName               String?  // Juridische naam indien anders
+
            addressLine1            String?
            addressLine2            String?
            postalCode              String?
@@ -394,6 +625,8 @@
            // Contact
            email                   String?
            phone                   String?
+           website                 String?
+           contactPerson           String?
 
            // Identificatienummers
            kvkNumber               String?
@@ -403,53 +636,78 @@
            iban                    String?
            bic                     String?
 
-           // Standaard instellingen
+           // Defaults voor boekingen
            defaultLedgerAccountId  String?
+           defaultLedgerAccount    LedgerAccount? @relation(...)
            defaultTaxCodeId        String?
+           defaultTaxCode          TaxCode?       @relation(...)
            defaultPaymentConditionId String?
+           defaultPaymentCondition PaymentCondition? @relation(...)
+           defaultCostCenterId     String?
+           defaultCostUnitId       String?
 
-           // AI Prompt (BELANGRIJK)
+           // *** AI PROMPT - ZEER BELANGRIJK ***
            customPrompt            String?  @db.Text
+           // Voorbeeld: "Deze leverancier factureert altijd materiaalkosten.
+           //            Boek altijd op grootboek 4100 (Inkoop materialen).
+           //            BTW is altijd 21% binnenland."
 
            // Metadata
            isActive                Boolean  @default(true)
+           isFavorite              Boolean  @default(false)
+           notes                   String?  @db.Text
+
            createdAt               DateTime @default(now())
            updatedAt               DateTime @updatedAt
 
-           // Relaties
            documents               Document[]
            bookings                Booking[]
 
            @@unique([administrationId, code])
            @@index([administrationId, searchName])
+           @@index([administrationId, kvkNumber])
+           @@index([administrationId, vatNumber])
+           @@index([administrationId, iban])
          }
 
          enum RelationType {
-           CREDITOR    // Leverancier
-           DEBTOR      // Klant
-           BOTH
+           CREDITOR    // Leverancier (we betalen hen)
+           DEBTOR      // Klant (zij betalen ons)
+           BOTH        // Beide
          }
 
 □ 3.1.2  Creëer RelationService class
          lib/services/relation.service.ts
          - CRUD operaties
          - findByName() met fuzzy matching
+         - findByIdentifier() (KVK, BTW, IBAN)
          - syncFromAccountingSystem()
+         - generateSearchName()
 
-□ 3.1.3  Implementeer relatie deduplicatie logica
-         lib/services/relation-matcher.ts
-         - Jaro-Winkler similarity
-         - IBAN/KVK matching
+□ 3.1.3  Implementeer relatie matching service
+         lib/services/relation-matcher.service.ts
+
+         Matching algoritme:
+         1. Exact match op searchName
+         2. Jaro-Winkler similarity ≥ 0.85
+         3. Match op KVK nummer
+         4. Match op BTW nummer
+         5. Match op IBAN
+
+         Return: { relation: Relation | null, confidence: number, matchType: string }
 
 □ 3.1.4  Creëer KvK integratie voor auto-complete
-         lib/integrations/kvk.service.ts
-         - Zoek bedrijf op naam
-         - Haal gegevens op KvK nummer
+         lib/integrations/kvk/kvk.service.ts
+         - searchByName()
+         - getByKvkNumber()
+         - autoFillRelationFields()
 
 □ 3.1.5  API endpoints voor relatie management
          app/api/relations/route.ts
          app/api/relations/[id]/route.ts
+         app/api/relations/[id]/prompt/route.ts
          app/api/relations/search/route.ts
+         app/api/relations/match/route.ts
          app/api/relations/kvk-lookup/route.ts
 ```
 
@@ -461,37 +719,50 @@
            administrationId  String
            administration    Administration @relation(...)
 
-           code              String   // Bijv. "4500"
-           description       String   // Bijv. "Kantoorkosten"
-           externalId        String?  // ID in boekhoudpakket
+           code              String   // "4500"
+           description       String   // "Kantoorkosten"
+           externalId        String?
 
            type              LedgerAccountType
-           category          String?  // W&V, Balans, etc.
+           category          String?  // "Winst & Verlies", "Balans"
+           subcategory       String?  // "Bedrijfskosten", "Omzet"
 
            isActive          Boolean  @default(true)
            canBeUsedInBooking Boolean @default(true)
 
-           // Voor AI selectie
-           keywords          String[] @default([])  // Hulpwoorden voor AI matching
+           // AI hulpvelden
+           keywords          String[] @default([])
+           aiDescription     String?  // Extra context voor AI
+
+           // Constraints
+           requiresCostCenter Boolean @default(false)
+           requiresCostUnit   Boolean @default(false)
+
+           createdAt         DateTime @default(now())
+           updatedAt         DateTime @updatedAt
+
+           relations         Relation[]
+           bookingLines      BookingLine[]
 
            @@unique([administrationId, code])
+           @@index([administrationId, type])
          }
 
          enum LedgerAccountType {
-           ASSET           // Activa
-           LIABILITY       // Passiva
-           EQUITY          // Eigen vermogen
-           REVENUE         // Omzet
-           EXPENSE         // Kosten
-           COST_OF_GOODS   // Inkopen
+           ASSET           // Activa (1xxx)
+           LIABILITY       // Passiva (2xxx)
+           EQUITY          // Eigen vermogen (0xxx)
+           REVENUE         // Omzet (8xxx)
+           EXPENSE         // Kosten (4xxx)
+           COST_OF_GOODS   // Inkopen (7xxx)
+           FINANCIAL       // Financieel (9xxx)
          }
 
 □ 3.2.2  Creëer LedgerAccountService class
          lib/services/ledger-account.service.ts
 
 □ 3.2.3  Implementeer sync met boekhoudpakket
-         - Pull grootboekrekeningen
-         - Map naar lokaal model
+         lib/services/ledger-sync.service.ts
 
 □ 3.2.4  API endpoints
          app/api/ledger-accounts/route.ts
@@ -507,25 +778,40 @@
            administrationId  String
            administration    Administration @relation(...)
 
-           code              String   // Bijv. "HOOG_INK_21"
-           description       String   // Bijv. "BTW hoog, inkopen 21%"
+           code              String   // "HOOG_INK_21"
+           description       String   // "BTW hoog, inkopen 21%"
            externalId        String?
 
-           rate              Decimal  @db.Decimal(5, 4)  // 0.21 voor 21%
-           type              TaxCodeType
+           rate              Decimal  @db.Decimal(5, 4)  // 0.2100
 
+           type              TaxCodeType
            isReverseCharge   Boolean  @default(false)
+
+           // Voor specifieke scenario's
+           countryCode       String?  // Voor land-specifieke codes (DE, BE)
+           isDefault         Boolean  @default(false)
+
            isActive          Boolean  @default(true)
+
+           createdAt         DateTime @default(now())
+           updatedAt         DateTime @updatedAt
+
+           relations         Relation[]
+           bookingLines      BookingLine[]
 
            @@unique([administrationId, code])
          }
 
          enum TaxCodeType {
-           PURCHASE          // Inkoop
-           SALES             // Verkoop
+           PURCHASE          // Binnenlandse inkoop
            PURCHASE_EU       // EU inkoop (verlegd)
-           PURCHASE_NON_EU   // Buiten EU (verlegd)
+           PURCHASE_NON_EU   // Buiten EU inkoop
+           PURCHASE_IMPORT   // Import met voorgeschoten BTW
+           SALES             // Binnenlandse verkoop
+           SALES_EU          // EU verkoop
+           SALES_NON_EU      // Export
            EXEMPT            // Vrijgesteld
+           NONE              // Geen BTW
          }
 
 □ 3.3.2  Creëer TaxCodeService class
@@ -538,7 +824,7 @@
          app/api/tax-codes/[id]/route.ts
 ```
 
-#### Subtaak 3.4: Betalingscondities (Payment Conditions)
+#### Subtaak 3.4: Betalingscondities
 ```
 □ 3.4.1  Definieer PaymentCondition Prisma model
          model PaymentCondition {
@@ -546,11 +832,12 @@
            administrationId  String
            administration    Administration @relation(...)
 
-           code              String   // Bijv. "30"
-           description       String   // Bijv. "Binnen 30 dagen"
-           days              Int      // Aantal dagen
+           code              String   // "30"
+           description       String   // "Binnen 30 dagen"
+           days              Int      // 30
            externalId        String?
 
+           isDefault         Boolean  @default(false)
            isActive          Boolean  @default(true)
 
            @@unique([administrationId, code])
@@ -573,14 +860,58 @@
            code              String
            description       String
            externalId        String?
+
            isActive          Boolean  @default(true)
 
            @@unique([administrationId, code])
          }
 
-□ 3.5.2  Definieer CostUnit Prisma model (zelfde structuur)
+□ 3.5.2  Definieer CostUnit Prisma model (identieke structuur)
 
 □ 3.5.3  Creëer services en API endpoints
+```
+
+#### Subtaak 3.6: Journal (Dagboek) Model
+```
+□ 3.6.1  Definieer Journal Prisma model
+         model Journal {
+           id                String   @id @default(cuid())
+           administrationId  String
+           administration    Administration @relation(...)
+
+           code              String   // "INK", "VRK"
+           name              String   // "Inkoopboek", "Verkoopboek"
+           type              JournalType
+           externalId        String?
+
+           // Nummerreeks
+           lastBookingNumber Int      @default(0)
+           numberPrefix      String?  // "INK"
+           numberFormat      String   @default("{PREFIX}{YEAR}{NUMBER:5}")
+           // Result: INK202500001
+
+           isDefault         Boolean  @default(false)
+           isActive          Boolean  @default(true)
+
+           bookings          Booking[]
+
+           @@unique([administrationId, code])
+         }
+
+         enum JournalType {
+           PURCHASE          // Inkoop (crediteuren)
+           SALES             // Verkoop (debiteuren)
+           CASH              // Kas
+           BANK              // Bank
+           MEMORIAL          // Memoriaal
+         }
+
+□ 3.6.2  Creëer JournalService class
+         lib/services/journal.service.ts
+         - generateBookingNumber()
+
+□ 3.6.3  API endpoints
+         app/api/journals/route.ts
 ```
 
 ### FASE 4: Document Management
@@ -589,135 +920,171 @@
 ```
 □ 4.1.1  Definieer Document Prisma model
          model Document {
-           id                String   @id @default(cuid())
-           administrationId  String
-           administration    Administration @relation(...)
+           id                    String   @id @default(cuid())
+           administrationId      String
+           administration        Administration @relation(...)
 
-           // Bestand info
-           fileName          String
-           originalFileName  String
-           mimeType          String
-           fileSize          Int
-           storageUrl        String   // S3/Azure Blob URL
+           // Origineel bestand
+           originalFileName      String   // "factuur.pdf"
+           originalMimeType      String   // "application/pdf"
+           originalFileSize      Int      // bytes
+           originalStorageKey    String   // S3 key
+
+           // Geconverteerd bestand (voor AI processing)
+           convertedStorageKey   String?  // S3 key van PDF/image versie
+           convertedMimeType     String?
+           conversionStatus      ConversionStatus @default(PENDING)
+           conversionError       String?
+
+           // Thumbnails
+           thumbnailStorageKey   String?  // Eerste pagina thumbnail
+           pageCount             Int?
 
            // Status
-           status            DocumentStatus @default(UPLOADED)
+           status                DocumentStatus @default(UPLOADED)
 
            // AI Verwerking
-           aiProcessingId    String?  // Externe job ID
-           aiResult          Json?    // Raw AI output
-           aiConfidence      Float?   // Overall confidence
+           aiJobId               String?  // BullMQ job ID
+           aiStartedAt           DateTime?
+           aiCompletedAt         DateTime?
+           aiResult              Json?    // Raw AI output
+           aiConfidence          Float?   // Overall confidence 0-100
+           aiModelUsed           String?  // "google/gemini-2.5-pro"
+           aiCost                Decimal? @db.Decimal(10, 6)  // USD
 
-           // Relatie (optioneel, gevuld na AI extractie)
-           relationId        String?
-           relation          Relation? @relation(...)
+           // Geëxtraheerde relatie
+           extractedRelationName String?
+           relationId            String?
+           relation              Relation? @relation(...)
+           relationMatchConfidence Float?
 
            // Bron
-           source            DocumentSource @default(UPLOAD)
-           sourceReference   String?  // Email ID, Peppol ID, etc.
+           source                DocumentSource @default(UPLOAD)
+           sourceReference       String?  // Email ID, etc.
 
-           // Splits/Merge
-           parentDocumentId  String?  // Bij split
-           pageNumbers       Int[]    // Welke pagina's
+           // Split/Merge
+           parentDocumentId      String?
+           parentDocument        Document? @relation("DocumentSplit", ...)
+           childDocuments        Document[] @relation("DocumentSplit")
+           pageRange             String?  // "1-3" bij split
 
            // Metadata
-           uploadedById      String
-           uploadedBy        User     @relation(...)
-           createdAt         DateTime @default(now())
-           updatedAt         DateTime @updatedAt
+           uploadedById          String
+           uploadedBy            User     @relation(...)
 
-           booking           Booking?
+           createdAt             DateTime @default(now())
+           updatedAt             DateTime @updatedAt
+
+           booking               Booking?
          }
 
          enum DocumentStatus {
-           UPLOADED          // Net geupload
-           QUEUED            // In wachtrij voor AI
-           PROCESSING        // AI verwerkt
-           PROCESSED         // AI klaar
-           ERROR             // Fout bij verwerking
-           TO_REVIEW         // Handmatige controle nodig
-           CONCEPT           // Concept boeking
-           AUTHORIZED        // Goedgekeurd
-           EXPORTED          // Geexporteerd
-           ARCHIVED          // In archief
-           SPAM              // Spam
-           DELETED           // Verwijderd
+           UPLOADED              // Net geupload
+           CONVERTING            // Bezig met conversie
+           CONVERSION_ERROR      // Conversie mislukt
+           QUEUED                // Wacht op AI verwerking
+           PROCESSING            // AI verwerkt
+           PROCESSED             // AI klaar
+           PROCESSING_ERROR      // AI fout
+           TO_REVIEW             // Handmatige controle nodig (lage confidence)
+           CONCEPT               // Concept boeking gemaakt
+           IN_PROGRESS           // Gebruiker werkt eraan
+           PENDING_AUTH          // Wacht op autorisatie
+           AUTHORIZED            // Geautoriseerd
+           REJECTED              // Afgekeurd
+           TO_EXPORT             // Klaar voor export
+           EXPORTED              // Geëxporteerd naar boekhoudpakket
+           ARCHIVED              // In archief
+           SPAM                  // Spam
+           DELETED               // Verwijderd (soft delete)
+         }
+
+         enum ConversionStatus {
+           PENDING
+           PROCESSING
+           COMPLETED
+           FAILED
+           NOT_NEEDED           // Al PDF of image
          }
 
          enum DocumentSource {
-           UPLOAD            // Handmatig upload
-           EMAIL             // Email inbox
-           PEPPOL            // Peppol netwerk
-           IMPORT            // Geimporteerd
-           API               // Via API
+           UPLOAD                // Handmatig upload via UI
+           EMAIL                 // Email inbox
+           PEPPOL                // Peppol netwerk
+           SCAN                  // Scanner
+           IMPORT                // Geïmporteerd (migratie)
+           API                   // Via public API
          }
 
-□ 4.1.2  Setup file storage service
-         lib/services/storage.service.ts
-         - uploadFile()
-         - getSignedUrl()
-         - deleteFile()
-         - Ondersteund: PDF, JPG, PNG, DOCX, XLSX
+□ 4.1.2  Setup S3/MinIO storage service
+         lib/services/storage/storage.service.ts
+         - uploadFile(buffer, key, contentType)
+         - downloadFile(key)
+         - getSignedUrl(key, expiresIn)
+         - deleteFile(key)
+         - copyFile(sourceKey, destKey)
 
 □ 4.1.3  Implementeer file upload API
          app/api/documents/upload/route.ts
          - Multipart form handling
          - File type validation
-         - Virus scanning (optioneel)
+         - Max size: 50MB
+         - Ondersteund: PDF, JPG, JPEG, PNG, DOCX, XLSX
 
-□ 4.1.4  Implementeer document conversie
-         lib/services/document-converter.ts
-         - DOCX/XLSX naar PDF conversie
-         - Image optimization
-         - PDF page extraction
-
-□ 4.1.5  API endpoints voor document management
+□ 4.1.4  API endpoints voor document management
          app/api/documents/route.ts (GET list)
          app/api/documents/[id]/route.ts
          app/api/documents/[id]/download/route.ts
-         app/api/documents/[id]/preview/route.ts
+         app/api/documents/[id]/thumbnail/route.ts
 ```
 
 #### Subtaak 4.2: Document Inbox Management
 ```
 □ 4.2.1  Creëer DocumentInboxService
          lib/services/document-inbox.service.ts
-         - getInbox() met filters
-         - moveToFolder()
-         - markAsSpam()
-         - bulkProcess()
+         - getInbox(filters, pagination)
+         - moveToFolder(documentIds, folder)
+         - markAsSpam(documentIds)
+         - bulkDelete(documentIds)
+         - bulkProcess(documentIds)
 
-□ 4.2.2  Implementeer inbox folders/status filtering
-         - Postvak IN (UPLOADED, QUEUED, PROCESSING)
-         - Wacht op inlezen (QUEUED)
-         - Fout bij inlezen (ERROR)
-         - Archief (ARCHIVED)
-         - Spam (SPAM)
-         - Prullenbak (DELETED)
+□ 4.2.2  Implementeer inbox folders/views
+         Folders met filters:
+         - Postvak IN: status IN (UPLOADED, CONVERTING, QUEUED)
+         - Wacht op inlezen: status = QUEUED
+         - Bezig: status = PROCESSING
+         - Fout: status IN (CONVERSION_ERROR, PROCESSING_ERROR)
+         - Spam: status = SPAM
+         - Prullenbak: status = DELETED
 
 □ 4.2.3  API endpoints voor inbox
          app/api/inbox/route.ts
-         app/api/inbox/process/route.ts (start AI verwerking)
-         app/api/inbox/bulk/route.ts (bulk acties)
+         app/api/inbox/counts/route.ts
+         app/api/inbox/process/route.ts
+         app/api/inbox/bulk/route.ts
 ```
 
 #### Subtaak 4.3: Document Split & Merge
 ```
-□ 4.3.1  Implementeer PDF page extraction
-         lib/services/pdf.service.ts
-         - extractPages()
-         - getPageCount()
-         - generateThumbnails()
+□ 4.3.1  Implementeer PDF service
+         lib/services/pdf/pdf.service.ts
+         npm install pdf-lib sharp
 
-□ 4.3.2  Creëer split functionaliteit
+         - extractPages(pdfBuffer, pageRange)
+         - mergeDocuments(pdfBuffers[])
+         - getPageCount(pdfBuffer)
+         - generateThumbnail(pdfBuffer, page)
+         - extractText(pdfBuffer)  // Voor search
+
+□ 4.3.2  Creëer split service
          lib/services/document-split.service.ts
-         - splitAtPage()
-         - AI-suggested splits
+         - splitAtPage(documentId, pageNumber)
+         - suggestSplitPoints(documentId)  // AI-based
 
-□ 4.3.3  Creëer merge functionaliteit
+□ 4.3.3  Creëer merge service
          lib/services/document-merge.service.ts
-         - mergeDocuments()
-         - reorderPages()
+         - mergeDocuments(documentIds[])
+         - reorderPages(documentId, newOrder[])
 
 □ 4.3.4  API endpoints
          app/api/documents/[id]/split/route.ts
@@ -737,30 +1104,35 @@
            documentId            String   @unique
            document              Document @relation(...)
 
-           // Status
            status                BookingStatus @default(CONCEPT)
 
            // Relatie
            relationId            String?
            relation              Relation? @relation(...)
 
-           // Header gegevens
+           // Header
            journalId             String?
            journal               Journal? @relation(...)
-           bookingNumber         String?  // Boekstuknummer
+           bookingNumber         String?  // Gegenereerd boekstuknummer
 
            invoiceDate           DateTime?
            dueDate               DateTime?
            invoiceNumber         String?
            description           String?
 
-           // Bedragen
+           // Bedragen (in EUR)
            currency              String   @default("EUR")
+           originalCurrency      String?  // Als anders dan EUR
+           exchangeRate          Decimal? @db.Decimal(12, 6)
+
            totalNetAmount        Decimal  @db.Decimal(12, 2)
            totalVatAmount        Decimal  @db.Decimal(12, 2)
            grandTotal            Decimal  @db.Decimal(12, 2)
 
-           // Payment condition
+           // Verschil check
+           calculatedTotal       Decimal? @db.Decimal(12, 2)
+           difference            Decimal? @db.Decimal(12, 2)
+
            paymentConditionId    String?
            paymentCondition      PaymentCondition? @relation(...)
 
@@ -768,11 +1140,18 @@
            aiSuggestions         Json?    // Volledige AI output
            aiConfidence          Float?
 
+           // User corrections (voor ML feedback)
+           userCorrections       Json?    // Wat gebruiker heeft aangepast
+
            // Audit
            createdById           String
-           createdBy             User     @relation(...)
+           createdBy             User     @relation("BookingCreatedBy", ...)
            lastModifiedById      String?
+           lastModifiedBy        User?    @relation("BookingModifiedBy", ...)
+
+           submittedAt           DateTime?
            exportedAt            DateTime?
+           exportReference       String?  // ID in boekhoudpakket
 
            createdAt             DateTime @default(now())
            updatedAt             DateTime @updatedAt
@@ -782,15 +1161,16 @@
          }
 
          enum BookingStatus {
-           CONCEPT               // Nieuw concept
-           TO_REVIEW             // Controle nodig
-           IN_PROGRESS           // In behandeling
+           CONCEPT               // Nieuw AI voorstel
+           TO_REVIEW             // Lage confidence, check nodig
+           IN_PROGRESS           // Gebruiker is bezig
            PENDING_AUTH          // Wacht op autorisatie
            AUTHORIZED            // Geautoriseerd
-           REJECTED              // Afgekeurd
+           REJECTED              // Afgekeurd door autorisator
            TO_EXPORT             // Klaar voor export
-           EXPORTED              // Geexporteerd
-           ERROR                 // Export fout
+           EXPORTING             // Bezig met exporteren
+           EXPORTED              // Succesvol geëxporteerd
+           EXPORT_ERROR          // Export mislukt
          }
 
 □ 5.1.2  Definieer BookingLine Prisma model
@@ -799,7 +1179,7 @@
            bookingId             String
            booking               Booking  @relation(...)
 
-           lineNumber            Int
+           lineNumber            Int      // Volgorde
            description           String?
 
            // Bedragen
@@ -819,16 +1199,21 @@
 
            // Optioneel
            costCenterId          String?
+           costCenter            CostCenter? @relation(...)
            costUnitId            String?
+           costUnit              CostUnit? @relation(...)
 
-           // Transitoria
+           // Transitoria (accruals)
            isAccrual             Boolean  @default(false)
            accrualFromDate       DateTime?
            accrualTillDate       DateTime?
 
-           // AI Reasoning
-           aiReasoning           String?
+           // AI data
+           aiReasoning           String?  @db.Text
            aiConfidence          Float?
+           aiSuggestedAccount    String?  // Origineel AI voorstel
+           aiSuggestedTaxCode    String?
+           wasModified           Boolean  @default(false)
 
            @@index([bookingId, lineNumber])
          }
@@ -838,32 +1223,39 @@
 ```
 □ 5.2.1  Creëer BookingService class
          lib/services/booking.service.ts
-         - createFromAIResult()
-         - update()
-         - validate()
-         - calculateTotals()
-         - submit()
+         - createFromAIResult(documentId, aiResult)
+         - update(bookingId, data)
+         - validateTotals(booking)
+         - calculateDifference(booking)
+         - submit(bookingId)
+         - reject(bookingId, reason)
 
 □ 5.2.2  Implementeer booking validatie
-         lib/services/booking-validator.ts
-         - Totaal check (verschil = 0)
-         - BTW consistentie
-         - Verplichte velden
-         - Grootboek/BTW code match
+         lib/services/booking-validator.service.ts
+
+         Validatie regels:
+         - Totaal check: sum(lines.grossAmount) === grandTotal (±0.02)
+         - BTW check: sum(lines.vatAmount) === totalVatAmount (±0.02)
+         - Alle regels hebben ledgerAccount
+         - Alle regels hebben taxCode
+         - Relatie is ingevuld
+         - Factuurnummer is ingevuld
+         - Datum is ingevuld
 
 □ 5.2.3  Implementeer booking nummer generatie
          lib/services/booking-number.service.ts
-         - Per dagboek nummerreeks
-         - Format configureerbaar
+         - generateNumber(journalId)
+         - parseFormat(format, vars)
 
 □ 5.2.4  API endpoints
          app/api/bookings/route.ts
          app/api/bookings/[id]/route.ts
+         app/api/bookings/[id]/validate/route.ts
          app/api/bookings/[id]/submit/route.ts
          app/api/bookings/[id]/reject/route.ts
 ```
 
-#### Subtaak 5.3: Authorization (Autorisatie) Flow
+#### Subtaak 5.3: Authorization Flow
 ```
 □ 5.3.1  Definieer BookingAuthorization model
          model BookingAuthorization {
@@ -871,13 +1263,17 @@
            bookingId     String
            booking       Booking  @relation(...)
 
-           userId        String
-           user          User     @relation(...)
+           requestedById String
+           requestedBy   User     @relation("AuthRequestedBy", ...)
 
-           status        AuthorizationStatus
+           authorizedById String?
+           authorizedBy  User?    @relation("AuthorizedBy", ...)
+
+           status        AuthorizationStatus @default(PENDING)
            comment       String?
 
-           createdAt     DateTime @default(now())
+           requestedAt   DateTime @default(now())
+           respondedAt   DateTime?
          }
 
          enum AuthorizationStatus {
@@ -888,19 +1284,25 @@
 
 □ 5.3.2  Creëer AuthorizationService
          lib/services/authorization.service.ts
-         - requestAuthorization()
-         - approve()
-         - reject()
-         - getAuthorizationQueue()
+         - requestAuthorization(bookingId, authorizerId)
+         - approve(authId, comment?)
+         - reject(authId, comment)
+         - getQueue(userId)
 
-□ 5.3.3  Implementeer autorisatie workflow regels
+□ 5.3.3  Implementeer autorisatie regels
          lib/services/authorization-rules.service.ts
-         - Bedrag drempels
-         - Bepaalde grootboekrekeningen
-         - Relatie specifiek
 
-□ 5.3.4  Email notificaties voor autorisatie
+         Configureerbaar per administratie:
+         - Drempelbedrag (bijv. > €1000)
+         - Specifieke grootboekrekeningen
+         - Specifieke relaties
+         - Altijd autorisatie vereist
+
+□ 5.3.4  Email notificaties
          lib/services/notification.service.ts
+         - sendAuthorizationRequest()
+         - sendAuthorizationApproved()
+         - sendAuthorizationRejected()
 
 □ 5.3.5  API endpoints
          app/api/authorizations/route.ts
@@ -908,1217 +1310,1235 @@
          app/api/authorizations/[id]/reject/route.ts
 ```
 
-### FASE 6: Journal (Dagboek) Management
-
-#### Subtaak 6.1: Journal Model
-```
-□ 6.1.1  Definieer Journal Prisma model
-         model Journal {
-           id                String   @id @default(cuid())
-           administrationId  String
-           administration    Administration @relation(...)
-
-           code              String   // "INK", "VRK"
-           name              String   // "Inkoopboek", "Verkoopboek"
-           type              JournalType
-           externalId        String?
-
-           // Nummerreeks
-           lastBookingNumber Int      @default(0)
-           numberFormat      String   @default("{YEAR}{NUMBER:5}")
-
-           isActive          Boolean  @default(true)
-
-           bookings          Booking[]
-
-           @@unique([administrationId, code])
-         }
-
-         enum JournalType {
-           PURCHASE          // Inkoop (crediteuren)
-           SALES             // Verkoop (debiteuren)
-           CASH              // Kas
-           BANK              // Bank
-           MEMORIAL          // Memoriaal
-         }
-
-□ 6.1.2  Creëer JournalService
-         lib/services/journal.service.ts
-
-□ 6.1.3  API endpoints
-         app/api/journals/route.ts
-```
-
 ---
 
 ## 4. Frontend Development
 
-### FASE 7: Core UI Components
+### FASE 6: Core UI Components
 
-#### Subtaak 7.1: Layout & Navigation
+#### Subtaak 6.1: Layout & Navigation
 ```
-□ 7.1.1  Installeer UI dependencies
+□ 6.1.1  Installeer UI dependencies
          npm install @radix-ui/react-* class-variance-authority clsx tailwind-merge
          npm install lucide-react
          npx shadcn-ui@latest init
 
-□ 7.1.2  Creëer basis layout component
+□ 6.1.2  Creëer basis layout component
          components/layout/main-layout.tsx
          - Header met navigatie
-         - Sidebar (optioneel)
          - Main content area
+         - Footer
 
-□ 7.1.3  Implementeer top navigation bar
+□ 6.1.3  Implementeer top navigation bar
          components/layout/navbar.tsx
-         - Logo (link naar dashboard)
-         - Hoofdmenu items:
-           * Dashboard
-           * Uploaden & inlezen
-           * Boekingen
-           * Autorisatie
-           * Archief
-           * Beheer (dropdown)
-         - Rechterkant:
-           * Global search
-           * Administratie-kiezer (dropdown)
-           * User profile dropdown
 
-□ 7.1.4  Creëer administratie-kiezer component
+         Layout:
+         ┌────────────────────────────────────────────────────────────┐
+         │ [Logo]  Dashboard  Inbox  Boekingen  Autorisatie  Archief │
+         │                                    [Beheer ▼]             │
+         │                          [🔍 Zoek...]  [Admin ▼]  [👤 ▼]  │
+         └────────────────────────────────────────────────────────────┘
+
+□ 6.1.4  Creëer administratie-kiezer component
          components/administration-selector.tsx
-         - Dropdown met alle administraties
-         - Search/filter functie
-         - Recent visited administraties
+         - Dropdown met zoekfunctie
+         - Toon recente administraties
+         - Toon favorieten
 
-□ 7.1.5  Implementeer global search
+□ 6.1.5  Implementeer global search (CMD+K)
          components/global-search.tsx
-         - Command palette (CMD+K)
+         npm install cmdk
          - Zoek in documenten, boekingen, relaties
+         - Keyboard navigatie
          - Recent searches
 ```
 
-#### Subtaak 7.2: Common UI Components
+#### Subtaak 6.2: Common UI Components
 ```
-□ 7.2.1  Setup Shadcn/UI components
+□ 6.2.1  Setup Shadcn/UI components
          npx shadcn-ui@latest add button card dialog dropdown-menu
          npx shadcn-ui@latest add input label select table tabs
          npx shadcn-ui@latest add toast popover command badge
+         npx shadcn-ui@latest add form sheet separator skeleton
 
-□ 7.2.2  Creëer data table component
+□ 6.2.2  Creëer data table component
          components/ui/data-table.tsx
-         - Sorting
-         - Filtering
-         - Pagination
+         npm install @tanstack/react-table
+         - Sorting, Filtering, Pagination
          - Row selection
          - Column visibility
+         - Resizable columns
 
-□ 7.2.3  Creëer form components
+□ 6.2.3  Creëer form components
          components/ui/form-field.tsx
          components/ui/autocomplete.tsx
          components/ui/date-picker.tsx
          components/ui/currency-input.tsx
+         components/ui/percentage-input.tsx
 
-□ 7.2.4  Creëer status badge component
+□ 6.2.4  Creëer status badge component
          components/ui/status-badge.tsx
-         - Document status
-         - Booking status
-         - Color coding
+         - Document status met kleuren
+         - Booking status met kleuren
 
-□ 7.2.5  Creëer KPI tile component
+□ 6.2.5  Creëer KPI tile component
          components/ui/kpi-tile.tsx
-         - Gekleurde tegel
+         - Gekleurde achtergrond
          - Icon
          - Teller
+         - Trend indicator
          - Clickable
 ```
 
-### FASE 8: Dashboard Page
+### FASE 7: Dashboard Page
 
-#### Subtaak 8.1: Dashboard Implementation
+#### Subtaak 7.1: Dashboard Implementation
 ```
-□ 8.1.1  Creëer dashboard page
+□ 7.1.1  Creëer dashboard page
          app/(dashboard)/page.tsx
 
-□ 8.1.2  Implementeer KPI tegels sectie
+□ 7.1.2  Implementeer KPI tegels
          components/dashboard/kpi-section.tsx
-         - In te lezen documenten (Groen)
-         - Boekingsvoorstellen (Groen)
-         - Te autoriseren boekingen (Oranje)
-         - Te exporteren boekingen (Grijs)
 
-□ 8.1.3  Creëer KPI data fetching hook
+         ┌──────────────┐ ┌──────────────┐ ┌──────────────┐ ┌──────────────┐
+         │ 📥 IN TE     │ │ 📋 BOEKINGS- │ │ ✅ TE        │ │ 📤 TE        │
+         │    LEZEN     │ │   VOORSTELLEN│ │  AUTORISEREN │ │  EXPORTEREN  │
+         │              │ │              │ │              │ │              │
+         │     23       │ │     156      │ │     12       │ │     45       │
+         │   (Groen)    │ │   (Groen)    │ │   (Oranje)   │ │   (Grijs)    │
+         └──────────────┘ └──────────────┘ └──────────────┘ └──────────────┘
+
+□ 7.1.3  Creëer KPI data fetching
          hooks/useDashboardKPIs.ts
-         - Fetch counts per status
-         - Real-time updates (polling/websocket)
+         - TanStack Query met polling (30s)
+         - Optimistic updates
 
-□ 8.1.4  Implementeer administratie overzicht tabel
+□ 7.1.4  Implementeer administratie overzicht tabel
          components/dashboard/administration-overview.tsx
-         - Kolommen: Code, Naam, Uploaden stats, Boekingen stats
-         - Subkolommen voor status counts
-         - Clickable rows
 
-□ 8.1.5  API endpoint voor dashboard data
+         Kolommen:
+         | Code | Naam           | Inbox | Fouten | Boekingen | Te controleren |
+         |------|----------------|-------|--------|-----------|----------------|
+         | 001  | Bakkerij Jan   | 5     | 0      | 12        | 3              |
+         | 002  | Garage Peters  | 2     | 1      | 8         | 0              |
+
+□ 7.1.5  API endpoint voor dashboard data
          app/api/dashboard/route.ts
-         - Aggregated counts
-         - Per-administration breakdown
+         app/api/dashboard/kpis/route.ts
 ```
 
-### FASE 9: Upload & Inbox Page
+### FASE 8: Inbox Page
 
-#### Subtaak 9.1: Inbox Layout
+#### Subtaak 8.1: Inbox Layout
 ```
-□ 9.1.1  Creëer inbox page layout
+□ 8.1.1  Creëer inbox page
          app/(dashboard)/inbox/page.tsx
-         - Sidebar links
-         - Hoofdvenster rechts
 
-□ 9.1.2  Implementeer inbox sidebar
+□ 8.1.2  Implementeer inbox sidebar
          components/inbox/inbox-sidebar.tsx
-         - Folders met tellers:
-           * Postvak IN
-           * Wacht op inlezen
-           * Fout bij inlezen
-           * Archief
-           * Spam
-           * Prullenbak
-         - Kanalen sectie (filter op bron):
-           * E-mail
-           * App/Upload
-           * Peppol
 
-□ 9.1.3  Creëer inbox list view
+         Folders:
+         📥 Postvak IN        (23)
+         ⏳ Wacht op inlezen  (5)
+         ❌ Fout bij inlezen  (2)
+         📁 Archief
+         🗑️ Spam
+         🗑️ Prullenbak
+
+         ───────────────────
+         Kanalen:
+         📧 E-mail           (10)
+         📱 App              (8)
+         🔗 Peppol           (5)
+
+□ 8.1.3  Creëer inbox list view
          components/inbox/inbox-list.tsx
-         - Checkbox selectie
-         - Paperclip icon (bestandtype)
-         - Datum
-         - Afzender (indien herkend)
-         - Bestemming/Onderwerp
-         - Grootte/Pagina's
+
+         | ☐ | 📎 | Datum      | Afzender      | Onderwerp    | Grootte |
+         |---|----|-----------:|---------------|--------------|---------|
+         | ☐ | 📄 | 28-01-2026 | Stiho BV      | Factuur      | 2 pag   |
+         | ☐ | 🖼️ | 28-01-2026 | -             | foto.jpg     | 1.2 MB  |
 ```
 
-#### Subtaak 9.2: Document Upload
+#### Subtaak 8.2: Document Upload
 ```
-□ 9.2.1  Implementeer drag & drop upload zone
+□ 8.2.1  Implementeer drag & drop upload
          components/inbox/upload-dropzone.tsx
-         - Drag & drop area
-         - File type icons
-         - Progress indicator
-         - Multiple file support
+         npm install react-dropzone
 
-□ 9.2.2  Creëer upload button component
+         - Drag & drop zone
+         - Meerdere bestanden tegelijk
+         - Progress per bestand
+         - Preview thumbnails
+
+□ 8.2.2  Creëer upload button
          components/inbox/upload-button.tsx
-         - File picker dialog
-         - Accept: PDF, JPG, PNG, DOCX, XLSX
+         - Accept: .pdf,.jpg,.jpeg,.png,.docx,.xlsx
 
-□ 9.2.3  Implementeer upload progress tracking
+□ 8.2.3  Implementeer upload hook
          hooks/useFileUpload.ts
          - Upload queue
-         - Progress per file
-         - Error handling
+         - Concurrent uploads (max 3)
          - Retry logic
+         - Progress tracking
 ```
 
-#### Subtaak 9.3: Split & Merge Interface
+#### Subtaak 8.3: Split & Merge
 ```
-□ 9.3.1  Creëer document storyboard view
+□ 8.3.1  Creëer document storyboard
          components/inbox/document-storyboard.tsx
-         - Thumbnail preview per pagina
-         - Page numbers
-         - Zoom controls
 
-□ 9.3.2  Implementeer split controls
-         components/inbox/split-controls.tsx
-         - Schaartje icoon tussen pagina's
-         - Click to split at position
+         Toont alle pagina's als thumbnails:
+         ┌─────┐  ┌─────┐  ┌─────┐  ┌─────┐
+         │  1  │✂️│  2  │➕│  3  │✂️│  4  │
+         └─────┘  └─────┘  └─────┘  └─────┘
+
+         ✂️ = Klik om te splitsen
+         ➕ = Klik om samen te voegen
+
+□ 8.3.2  Implementeer split/merge controls
+         components/inbox/split-merge-controls.tsx
          - AI suggested split points (highlighted)
+         - Manual split/merge
 
-□ 9.3.3  Implementeer merge controls
-         components/inbox/merge-controls.tsx
-         - Plusje icoon tussen pagina's
-         - Multi-document merge
-         - Drag & drop reorder
-
-□ 9.3.4  API integratie voor split/merge
+□ 8.3.3  API integratie
          hooks/useDocumentSplit.ts
          hooks/useDocumentMerge.ts
 ```
 
-#### Subtaak 9.4: Inbox Actions
+#### Subtaak 8.4: Inbox Actions
 ```
-□ 9.4.1  Implementeer actie balk
+□ 8.4.1  Implementeer actie balk
          components/inbox/inbox-actions.tsx
-         - "Inlezen" button (start AI processing)
-         - "Verwijderen" button
-         - "Samenvoegen/Splitsen" button
-         - Bulk selection actions
 
-□ 9.4.2  Creëer process documents flow
+         [📥 Inlezen] [🗑️ Verwijderen] [✂️ Splitsen/Samenvoegen]
+
+         - Bulk selectie
+         - Keyboard shortcuts
+
+□ 8.4.2  Creëer process documents flow
          hooks/useProcessDocuments.ts
-         - Select documents
          - Start AI processing
-         - Track progress
+         - Track progress via SSE
          - Handle errors
 ```
 
-### FASE 10: Bookings Page (Core Processor)
+### FASE 9: Bookings Page (Core Processor)
 
-#### Subtaak 10.1: Split-Screen Layout
+#### Subtaak 9.1: Split-Screen Layout
 ```
-□ 10.1.1 Creëer bookings page layout
+□ 9.1.1  Creëer bookings page
          app/(dashboard)/bookings/page.tsx
-         - Split-screen: links form, rechts PDF
-         - Resizable panels
-         - Mobile responsive
 
-□ 10.1.2 Implementeer resizable split pane
+□ 9.1.2  Implementeer resizable split pane
          components/bookings/split-pane.tsx
+         npm install react-resizable-panels
+
+         ┌─────────────────────────────┬─────────────────────────────┐
+         │                             │                             │
+         │      BOOKING FORM           │       PDF VIEWER            │
+         │      (40-60%)               │       (40-60%)              │
+         │                             │                             │
+         │                             │                             │
+         └─────────────────────────────┴─────────────────────────────┘
+
          - Draggable divider
-         - Min/max widths
          - Collapse buttons
+         - Remember preference
 
-□ 10.1.3 Creëer bookings list sidebar
+□ 9.1.3  Creëer bookings sidebar
          components/bookings/bookings-sidebar.tsx
-         - Filters: Te controleren, Concepten, In behandeling, etc.
-         - Document list met preview
+
+         Filter tabs:
+         [Te controleren (12)] [Concepten (45)] [In behandeling (3)]
+
+         Document list met mini preview
 ```
 
-#### Subtaak 10.2: PDF Viewer
+#### Subtaak 9.2: PDF Viewer
 ```
-□ 10.2.1 Installeer PDF viewer dependencies
+□ 9.2.1  Installeer PDF viewer
          npm install react-pdf pdfjs-dist
 
-□ 10.2.2 Creëer PDF viewer component
+□ 9.2.2  Creëer PDF viewer component
          components/bookings/pdf-viewer.tsx
          - Page navigation
-         - Zoom controls
+         - Zoom (fit width, fit page, custom)
          - Rotate
-         - Download button
+         - Download
 
-□ 10.2.3 Implementeer text selection & click-to-copy
+□ 9.2.3  Implementeer click-to-copy
          components/bookings/pdf-text-layer.tsx
-         - Text selectie
-         - Click on text -> copy naar actief veld
-         - Highlight geselecteerde tekst
 
-□ 10.2.4 Creëer PDF search functionaliteit
+         Klik op tekst in PDF → kopieert naar actief veld
+         - Text selectie highlighting
+         - Cursor change on hover
+
+□ 9.2.4  Creëer PDF search
          components/bookings/pdf-search.tsx
          - Search in document
          - Highlight matches
-         - Navigate between matches
+         - Navigate matches
 ```
 
-#### Subtaak 10.3: Totaal Check Header
+#### Subtaak 9.3: Totaal Check Header
 ```
-□ 10.3.1 Implementeer totaal check balk
+□ 9.3.1  Implementeer totaal check balk
          components/bookings/totals-bar.tsx
-         - Totaal excl. btw (berekend)
-         - Totaal btw (berekend)
-         - Totaal incl. btw (totaal)
-         - Verschil indicator (rood/groen)
 
-□ 10.3.2 Real-time totaal berekening
+         ┌────────────────────────────────────────────────────────────┐
+         │ Excl. BTW: €1.234,56  │  BTW: €259,26  │  Incl: €1.493,82 │
+         │                       │                │                   │
+         │ Verschil: €0,00 ✅    │  (of: -€5,00 ❌)                   │
+         └────────────────────────────────────────────────────────────┘
+
+□ 9.3.2  Real-time berekening
          hooks/useBookingTotals.ts
-         - Sum van regels
+         - Sum regels
          - BTW berekening
          - Verschil detectie
+         - Highlighting bij verschil
 ```
 
-#### Subtaak 10.4: Booking Form - Header Fields
+#### Subtaak 9.4: Booking Form
 ```
-□ 10.4.1 Creëer booking form container
+□ 9.4.1  Creëer booking form container
          components/bookings/booking-form.tsx
+         npm install react-hook-form @hookform/resolvers zod
          - Form state management
          - Validation
-         - Auto-save
+         - Auto-save (debounced)
 
-□ 10.4.2 Implementeer kopgegevens sectie
+□ 9.4.2  Implementeer header velden
          components/bookings/header-fields.tsx
+
          Velden:
-         - Administratie (read-only of dropdown)
+         - Administratie (read-only)
          - Dagboek (dropdown)
-         - Bedrag incl. btw (numeriek, read-only uit AI)
-         - Datum (datepicker)
-         - Boekjaar / Periode (auto-berekend, aanpasbaar)
-
-□ 10.4.3 Implementeer relatie veld met autocomplete
-         components/bookings/relation-field.tsx
-         - Autocomplete dropdown
-         - Search op naam, code, KVK
-         - + button voor nieuwe relatie (modal)
-         - Toon matched relatie info
-
-□ 10.4.4 Implementeer overige header velden
-         - Vervaldatum (datepicker, berekend)
-         - Factuurnummer (tekst)
+         - Relatie (autocomplete + "+" button)
+         - Factuurnummer
+         - Factuurdatum (datepicker)
+         - Vervaldatum (datepicker, auto-berekend)
          - Betalingsconditie (dropdown)
-         - Omschrijving (tekst)
-         - Valuta (dropdown)
-```
+         - Omschrijving
+         - Valuta
 
-#### Subtaak 10.5: Booking Form - Invoice Lines
-```
-□ 10.5.1 Creëer invoice lines component
+□ 9.4.3  Implementeer relatie autocomplete
+         components/bookings/relation-field.tsx
+         - Search terwijl je typt
+         - Toon KVK/BTW in dropdown
+         - "+" voor nieuwe relatie
+         - Recent used relations
+
+□ 9.4.4  Implementeer invoice lines
          components/bookings/invoice-lines.tsx
-         - Dynamische lijst van regels
+         npm install @dnd-kit/core @dnd-kit/sortable
+
+         Per regel:
+         | Grootboek ▼ | Omschrijving | Bedrag | BTW ▼ | BTW bedrag | [×] |
+
          - Add/remove regels
          - Drag & drop reorder
+         - Auto BTW berekening
 
-□ 10.5.2 Implementeer invoice line row
-         components/bookings/invoice-line-row.tsx
-         Velden per regel:
-         - Grootboekrekening (dropdown/search)
-         - Omschrijving (tekst)
-         - Bedrag excl. BTW (numeriek)
-         - Btw-code (dropdown)
-         - Btw-bedrag (numeriek, berekend)
-         - Kostenplaats (optioneel dropdown)
-         - Kostendrager (optioneel dropdown)
-         - Verwijder button
-
-□ 10.5.3 Implementeer rule suggestions
-         components/bookings/line-suggestions.tsx
-         - AI suggestions highlighting
-         - Confidence indicators
-         - One-click accept
-
-□ 10.5.4 Implementeer btw auto-berekening
-         hooks/useVatCalculation.ts
-         - Bereken btw o.b.v. code en bedrag
-         - Update bij wijziging
+□ 9.4.5  Implementeer AI suggestions
+         components/bookings/ai-suggestions.tsx
+         - Confidence indicator per veld
+         - Click to accept suggestion
+         - Highlight gewijzigde velden
 ```
 
-#### Subtaak 10.6: Booking Actions
+#### Subtaak 9.5: Booking Actions
 ```
-□ 10.6.1 Implementeer actie knoppen
+□ 9.5.1  Implementeer actie knoppen
          components/bookings/booking-actions.tsx
-         - "Opslaan & goedkeuren" (disabled als verschil != 0)
-         - "Opslaan als concept"
-         - "Afwijzen/Overslaan"
-         - "Volgende" / "Vorige" document
 
-□ 10.6.2 Implementeer submit flow
+         [Opslaan] [Opslaan & Goedkeuren ✓] [Afwijzen ✗] [◀ Vorige] [Volgende ▶]
+
+         - "Opslaan & Goedkeuren" disabled als verschil ≠ 0
+
+□ 9.5.2  Implementeer submit flow
          hooks/useBookingSubmit.ts
          - Validatie
-         - Save to API
-         - Status update
-         - Navigate to next
+         - API call
+         - Navigate naar volgende
 
-□ 10.6.3 Implementeer keyboard shortcuts
+□ 9.5.3  Implementeer keyboard shortcuts
          hooks/useBookingShortcuts.ts
-         - Ctrl+S: Save
-         - Ctrl+Enter: Submit
-         - Arrow keys: Navigate regels
+         - Ctrl+S: Opslaan
+         - Ctrl+Enter: Opslaan & Goedkeuren
+         - Ctrl+→: Volgende
+         - Ctrl+←: Vorige
 ```
 
-### FASE 11: Relation Management Modal
+### FASE 10: Relation Management
 
-#### Subtaak 11.1: Relation Modal Structure
+#### Subtaak 10.1: Relation Modal
 ```
-□ 11.1.1 Creëer relatie modal component
+□ 10.1.1 Creëer relatie modal
          components/relations/relation-modal.tsx
-         - Tabs: Stamgegevens, Instellingen, Boekingsvoorstellen
-         - Create/Edit mode
 
-□ 11.1.2 Implementeer Tab 1: Stamgegevens
+         Tabs:
+         [Stamgegevens] [Instellingen] [AI Prompt]
+
+□ 10.1.2 Implementeer Tab 1: Stamgegevens
          components/relations/relation-master-data.tsx
-         Velden:
-         - Code (tekst)
-         - Naam (verplicht)
-         - KvK zoekbalk (auto-complete)
-         - Adresregel 1 & 2
-         - Postcode & Plaats
-         - Land (dropdown)
-         - E-mail, Telefoon
-         - KvK-nummer, Btw-nummer
-         - IBAN, BIC
-         - Valuta, Betalingsconditie
 
-□ 11.1.3 Implementeer KvK lookup integratie
-         components/relations/kvk-lookup.tsx
-         - Search field
-         - Results dropdown
-         - Auto-fill form fields
+         - Naam, Code
+         - KvK zoek (auto-fill)
+         - Adres velden
+         - Contact velden
+         - Bank velden
 
-□ 11.1.4 Implementeer Tab 2: Instellingen
+□ 10.1.3 Implementeer Tab 2: Instellingen
          components/relations/relation-settings.tsx
-         - Scan en herken opties
+
          - Default grootboek
-         - Default btw-code
+         - Default BTW code
+         - Default betalingsconditie
+
+□ 10.1.4 Implementeer Tab 3: AI Prompt (CRUCIAAL)
+         components/relations/relation-prompt-tab.tsx
+
+         ┌──────────────────────────────────────────────────────────┐
+         │ AI Instructies voor deze relatie:                        │
+         │ ┌──────────────────────────────────────────────────────┐ │
+         │ │ Deze leverancier factureert altijd elektra kosten.   │ │
+         │ │ Boek op grootboek 4310 (Energie).                    │ │
+         │ │ BTW is altijd 21% binnenland.                        │ │
+         │ └──────────────────────────────────────────────────────┘ │
+         │                                                          │
+         │ Beschikbare variabelen: [?]                              │
+         │ {{relation_name}} {{admin_name}} ...                     │
+         │                                                          │
+         │ [Preview volledige prompt]                               │
+         └──────────────────────────────────────────────────────────┘
 ```
 
-#### Subtaak 11.2: Relation Prompt Tab (CRUCIAAL)
+### FASE 11: Prompt Management System
+
+#### Subtaak 11.1: System Prompt (Admin Only)
 ```
-□ 11.2.1 Implementeer Tab 3: AI Prompt configuratie
-         components/relations/relation-prompt.tsx
+□ 11.1.1 Creëer system prompt pagina
+         app/(admin)/settings/system-prompt/page.tsx
+         ALLEEN voor SUPER_ADMIN
 
-         Dit is CRUCIAAL voor de applicatie!
+□ 11.1.2 Implementeer system prompt editor
+         components/admin/system-prompt-editor.tsx
+         npm install @monaco-editor/react
 
-         Interface:
-         - Tekst editor voor custom prompt
-         - Variabelen helper panel
-         - Preview van volledige prompt (incl. hiërarchie)
+         - Monaco editor
+         - Syntax highlighting
+         - Variable autocomplete
+         - Version history
          - Test functie
 
-□ 11.2.2 Creëer variabelen helper
-         components/prompts/variables-helper.tsx
-         Beschikbare variabelen:
-         - {{relation_name}}
-         - {{relation_code}}
-         - {{relation_kvk}}
-         - {{relation_vat}}
-         - {{relation_iban}}
-         - {{admin_name}}
-         - {{ledger_accounts}} (lijst)
-         - {{tax_codes}} (lijst)
-         - {{payment_conditions}} (lijst)
-
-□ 11.2.3 Implementeer prompt preview
-         components/prompts/prompt-preview.tsx
-         - Toon gecombineerde prompt
-         - Highlight relatie-specifieke deel
-         - Toon prioriteit indicatie
-```
-
-### FASE 12: Prompt Management System
-
-#### Subtaak 12.1: System Prompt (Admin Only)
-```
-□ 12.1.1 Creëer system prompt beheer pagina
-         app/(admin)/settings/system-prompt/page.tsx
-         ALLEEN toegankelijk voor SUPER_ADMIN
-
-□ 12.1.2 Implementeer system prompt editor
-         components/admin/system-prompt-editor.tsx
-         - Monaco editor voor grote prompt
-         - Syntax highlighting
-         - Variabelen autocomplete
-         - Version history
-
-□ 12.1.3 Definieer standaard variabelen
+□ 11.1.3 Definieer systeem variabelen
          lib/prompts/system-variables.ts
-         Verplichte variabelen die ingevuld worden:
-         - {{admin_name}} - Naam administratie
-         - {{vat_codes}} - BTW codes JSON
-         - {{ledger_accounts}} - Grootboekrekeningen JSON
-         - {{payment_conditions}} - Betalingscondities JSON
-         - {{noBTW}} - true/false
-         - {{sbi_description}} - SBI omschrijving
-         - {{journal_name}} - Dagboek naam
+
+         Verplichte variabelen:
+         {{admin_name}}           - Naam administratie
+         {{vat_codes}}            - BTW codes JSON array
+         {{ledger_accounts}}      - Grootboekrekeningen JSON array
+         {{payment_conditions}}   - Betalingscondities JSON array
+         {{noBTW}}               - "true" of "false"
+         {{sbi_description}}      - SBI omschrijving
+         {{journal_name}}         - Dagboek naam
 ```
 
-#### Subtaak 12.2: Klant (Tenant) Prompt
+#### Subtaak 11.2: Tenant & Admin Prompts
 ```
-□ 12.2.1 Creëer tenant prompt beheer pagina
+□ 11.2.1 Tenant prompt editor
          app/(dashboard)/settings/tenant-prompt/page.tsx
-         Toegankelijk voor TENANT_ADMIN
+         Voor TENANT_ADMIN
 
-□ 12.2.2 Implementeer tenant prompt editor
-         components/settings/tenant-prompt-editor.tsx
-         - Eenvoudiger editor dan system prompt
-         - Variabelen helper
-         - Instructies over prioriteit
-
-         Tekst uitleg:
+         Uitleg:
          "Deze prompt wordt toegevoegd aan de system prompt.
-          Bij conflicten heeft deze prompt voorrang op de system prompt,
-          maar administratie- en relatie-prompts hebben weer voorrang op deze prompt."
+          Bij conflicten heeft deze prompt voorrang."
+
+□ 11.2.2 Administration prompt editor
+         app/(dashboard)/administrations/[id]/settings/prompt/page.tsx
+         Voor ADMIN
+
+         Uitleg:
+         "Deze prompt heeft voorrang op klant en system prompts."
+
+□ 11.2.3 Prompt preview component
+         components/prompts/prompt-preview.tsx
+
+         Toont de volledige gecombineerde prompt met highlighting
+         per sectie (system, tenant, admin, relatie)
 ```
 
-#### Subtaak 12.3: Administratie Prompt
+#### Subtaak 11.3: Prompt Composition Engine
 ```
-□ 12.3.1 Voeg prompt tab toe aan administratie settings
-         app/(dashboard)/administrations/[id]/settings/page.tsx
-
-□ 12.3.2 Implementeer administratie prompt editor
-         components/administrations/admin-prompt-editor.tsx
-         - Prompt tekst veld
-         - Variabelen helper
-         - Preview met hiërarchie
-
-□ 12.3.3 Documenteer prioriteit
-         "Deze prompt heeft voorrang op de klant prompt en system prompt.
-          Alleen relatie-specifieke prompts hebben voorrang op deze prompt."
-```
-
-#### Subtaak 12.4: Prompt Composition Engine
-```
-□ 12.4.1 Creëer prompt composer service
+□ 11.3.1 Creëer prompt composer service
          lib/services/prompt-composer.service.ts
 
-         Logica:
-         1. Start met system prompt
-         2. Voeg klant prompt toe (met prioriteit marker)
-         3. Voeg administratie prompt toe (met prioriteit marker)
-         4. Voeg relatie prompt toe (indien gevonden, met prioriteit marker)
-         5. Vul alle variabelen in
+         async composePrompt(params: {
+           administrationId: string
+           relationId?: string
+         }): Promise<string>
 
-□ 12.4.2 Implementeer variabelen substitutie
-         lib/services/prompt-variables.service.ts
-         - Parse {{variable}} syntax
-         - Replace met actual waarden
-         - Handle missing variables
-
-□ 12.4.3 Implementeer prioriteit documentatie in prompt
-         De samengestelde prompt moet bevatten:
-
+         Output format:
          """
          [SYSTEM INSTRUCTIES - BASIS]
          {system_prompt}
 
          [KLANT-SPECIFIEKE INSTRUCTIES]
          Prioriteit: Deze instructies hebben voorrang op de basis instructies
-                    wanneer er sprake is van tegenstrijdigheid.
+                    bij tegenstrijdigheid.
          {tenant_prompt}
 
          [ADMINISTRATIE-SPECIFIEKE INSTRUCTIES]
-         Prioriteit: Deze instructies hebben voorrang op de klant-instructies
-                    wanneer er sprake is van tegenstrijdigheid.
+         Prioriteit: Deze instructies hebben voorrang op klant-instructies
+                    bij tegenstrijdigheid.
          {administration_prompt}
 
          [RELATIE-SPECIFIEKE INSTRUCTIES]
-         Prioriteit: HOOGSTE - Deze instructies hebben voorrang op alle andere
-                    instructies wanneer er sprake is van tegenstrijdigheid.
+         Prioriteit: HOOGSTE - Deze instructies hebben absolute voorrang
+                    bij tegenstrijdigheid.
          {relation_prompt}
          """
 
-□ 12.4.4 Unit tests voor prompt composition
+□ 11.3.2 Implementeer variabelen substitutie
+         lib/services/prompt-variables.service.ts
+         - Parse {{variable}} syntax
+         - Replace met actual waarden
+         - Warning bij ontbrekende variabelen
+
+□ 11.3.3 Unit tests
          tests/services/prompt-composer.test.ts
 ```
 
-### FASE 13: Authorization Page
+### FASE 12: Authorization & Archive Pages
 
-#### Subtaak 13.1: Authorization Queue
+#### Subtaak 12.1: Authorization Page
 ```
-□ 13.1.1 Creëer autorisatie pagina
+□ 12.1.1 Creëer autorisatie pagina
          app/(dashboard)/authorizations/page.tsx
 
-□ 13.1.2 Implementeer autorisatie queue lijst
+□ 12.1.2 Implementeer queue lijst
          components/authorizations/auth-queue.tsx
-         - Filter op status
-         - Sorteer op datum, bedrag
-         - Toon key info: relatie, bedrag, aanvrager
 
-□ 13.1.3 Implementeer autorisatie detail view
+         | Datum | Relatie | Bedrag | Aanvrager | [Bekijk] [✓] [✗] |
+
+□ 12.1.3 Implementeer detail view
          components/authorizations/auth-detail.tsx
          - Booking preview
          - PDF viewer
-         - Approve/Reject buttons
-         - Comment veld
+         - Approve/Reject met comment
 
-□ 13.1.4 Implementeer bulk autorisatie
-         components/authorizations/bulk-auth.tsx
-         - Select multiple
-         - Bulk approve
-         - Bulk reject with comment
+□ 12.1.4 Bulk autorisatie
+         - Multi-select
+         - Bulk approve/reject
 ```
 
-### FASE 14: Archive Page
-
-#### Subtaak 14.1: Archive Implementation
+#### Subtaak 12.2: Archive Page
 ```
-□ 14.1.1 Creëer archief pagina
+□ 12.2.1 Creëer archief pagina
          app/(dashboard)/archive/page.tsx
 
-□ 14.1.2 Implementeer archief zoek/filter
+□ 12.2.2 Implementeer zoek/filter
          components/archive/archive-filters.tsx
          - Datum range
          - Relatie
          - Bedrag range
-         - Status
          - Factuurnummer
          - Full-text search
 
-□ 14.1.3 Implementeer archief lijst
+□ 12.2.3 Implementeer lijst
          components/archive/archive-list.tsx
-         - Paginated results
+         - Paginated
          - Sorteerbaar
-         - Quick view on hover
+         - Quick view
 
-□ 14.1.4 Implementeer document detail view
+□ 12.2.4 Detail view
          components/archive/archive-detail.tsx
-         - Volledige booking info
+         - Booking info
          - PDF viewer
          - Audit trail
-         - Download options
+         - Download
 ```
 
-### FASE 15: Administration (Beheer) Pages
+### FASE 13: Administration (Beheer) Pages
 
-#### Subtaak 15.1: Master Data Management
+#### Subtaak 13.1: Master Data Management
 ```
-□ 15.1.1 Creëer beheer dropdown menu
+□ 13.1.1 Beheer menu
          components/layout/admin-menu.tsx
-         Items:
-         - Grootboekrekeningen
-         - BTW-codes
-         - Kostenplaatsen
-         - Kostendragers
-         - Valuta
-         - Betalingscondities
-         - Relaties
-         - Dagboeken
 
-□ 15.1.2 Creëer grootboekrekeningen beheer
+         Beheer ▼
+         ├── Grootboekrekeningen
+         ├── BTW-codes
+         ├── Kostenplaatsen
+         ├── Kostendragers
+         ├── Betalingscondities
+         ├── Dagboeken
+         ├── Relaties
+         └── Instellingen
+
+□ 13.1.2 CRUD pagina's voor master data
          app/(dashboard)/admin/ledger-accounts/page.tsx
-         - CRUD tabel
-         - Import/sync van boekhoudpakket
-         - Bulk edit
-
-□ 15.1.3 Creëer btw-codes beheer
          app/(dashboard)/admin/tax-codes/page.tsx
-
-□ 15.1.4 Creëer kostenplaatsen beheer
          app/(dashboard)/admin/cost-centers/page.tsx
-
-□ 15.1.5 Creëer betalingscondities beheer
          app/(dashboard)/admin/payment-conditions/page.tsx
-
-□ 15.1.6 Creëer relaties beheer
+         app/(dashboard)/admin/journals/page.tsx
          app/(dashboard)/admin/relations/page.tsx
-         - Uitgebreide lijst
-         - Bulk import/export
-         - Merge duplicates
+
+         Elk met:
+         - Data table
+         - Add/Edit modal
+         - Delete confirmation
+         - Sync met boekhoudpakket
+         - Import/Export CSV
 ```
 
 ---
 
-## 5. AI Integratie
+## 5. AI Integratie (OpenRouter)
 
-### FASE 16: AI Service Implementation
+### FASE 14: OpenRouter Service
 
-#### Subtaak 16.1: AI Service Setup
+#### Subtaak 14.1: OpenRouter Client Setup
 ```
-□ 16.1.1 Creëer AI service base class
-         lib/services/ai/ai-service.ts
-         - Abstract interface
-         - Provider agnostic
+□ 14.1.1 Creëer OpenRouter client
+         lib/services/ai/openrouter-client.ts
 
-□ 16.1.2 Implementeer OpenRouter provider
-         lib/services/ai/providers/openrouter.provider.ts
-         - API client setup
-         - Authentication
-         - Error handling
-         - Rate limiting
+         class OpenRouterClient {
+           private apiKey: string
+           private baseUrl = 'https://openrouter.ai/api/v1'
 
-□ 16.1.3 Implementeer Google Gemini provider
-         lib/services/ai/providers/gemini.provider.ts
-         - Gemini 2.5 Pro configuratie
-         - Vision capabilities voor afbeeldingen
-         - PDF verwerking
+           async chat(params: {
+             model: string
+             messages: Message[]
+             images?: string[]  // base64 encoded
+             maxTokens?: number
+             temperature?: number
+           }): Promise<ChatResponse>
 
-□ 16.1.4 Creëer provider factory
-         lib/services/ai/ai-provider-factory.ts
-         - Select provider based on config
-         - Fallback strategy
+           async getModelInfo(modelId: string): Promise<ModelInfo>
+           async listModels(): Promise<Model[]>
+         }
+
+□ 14.1.2 Implementeer error handling
+         lib/services/ai/openrouter-errors.ts
+         - Rate limit handling (429)
+         - Model unavailable (503)
+         - Invalid response
+         - Timeout handling
+
+□ 14.1.3 Implementeer retry logic
+         lib/services/ai/retry.ts
+         - Exponential backoff
+         - Fallback naar andere modellen
+         - Max retries configureerbaar
+
+□ 14.1.4 Implementeer cost tracking
+         lib/services/ai/cost-tracker.ts
+         - Track tokens per request
+         - Calculate cost per model
+         - Store in database
+         - Budget alerts
 ```
 
-#### Subtaak 16.2: Document Processing Pipeline
-
+#### Subtaak 14.2: AI Configuration Management
 ```
-□ 16.2.1 Creëer document processing service
-         lib/services/ai/document-processor.service.ts
+□ 14.2.1 Creëer AI config service
+         lib/services/ai/ai-config.service.ts
 
-         Pipeline stappen:
-         1. Document ophalen van storage
-         2. Converteren naar base64 (voor vision API)
-         3. Stap 1: Relatie extractie (simpel model)
-         4. Relatie lookup in database
-         5. Prompt samenstellen met hiërarchie
-         6. Stap 2: Volledige verwerking (Gemini 2.5 Pro)
-         7. Response validatie
-         8. Opslaan resultaat
+         async getConfig(tenantId?: string): Promise<AIConfiguration>
+         async updateConfig(tenantId: string, config: Partial<AIConfiguration>)
 
-□ 16.2.2 Implementeer Step 1: Relation Extraction
+         Hierarchy:
+         1. Tenant-specific config (indien aanwezig)
+         2. Global config (fallback)
+
+□ 14.2.2 Creëer AI settings pagina
+         app/(admin)/settings/ai/page.tsx (SUPER_ADMIN)
+         app/(dashboard)/settings/ai/page.tsx (TENANT_ADMIN)
+
+         ┌──────────────────────────────────────────────────────────┐
+         │ AI Model Configuratie                                    │
+         │                                                          │
+         │ Relatie Extractie Model:                                 │
+         │ [google/gemini-flash-1.5           ▼]                    │
+         │ Snel en goedkoop voor simpele extractie                  │
+         │                                                          │
+         │ Volledige Verwerking Model:                              │
+         │ [google/gemini-2.5-pro-preview     ▼]                    │
+         │ Krachtig model voor complexe factuurverwerking           │
+         │                                                          │
+         │ ─────────────────────────────────────────────────────    │
+         │ Beschikbare modellen:                                    │
+         │ • google/gemini-2.5-pro-preview (vision, beste kwaliteit)│
+         │ • google/gemini-flash-1.5 (vision, snel & goedkoop)      │
+         │ • anthropic/claude-3.5-sonnet (vision, zeer accuraat)    │
+         │ • openai/gpt-4o (vision, all-round)                      │
+         │ • openai/gpt-4o-mini (vision, budget optie)              │
+         │                                                          │
+         │ [Opslaan]                                                 │
+         └──────────────────────────────────────────────────────────┘
+
+□ 14.2.3 Model info component
+         components/ai/model-selector.tsx
+         - Dropdown met model opties
+         - Toon pricing per model
+         - Toon capabilities (vision, context length)
+```
+
+#### Subtaak 14.3: Relation Extraction (Step 1)
+```
+□ 14.3.1 Creëer relation extractor service
          lib/services/ai/relation-extractor.service.ts
 
-         Simpele prompt:
-         "Analyseer dit document en extraheer ALLEEN de naam van de verkoper/leverancier.
-          Geef het antwoord in JSON format: { "seller_name": "..." }"
+         async extractRelation(params: {
+           documentBuffer: Buffer
+           mimeType: string
+           modelId?: string  // Override, anders config
+         }): Promise<{
+           sellerName: string | null
+           confidence: number
+           kvkNumber?: string
+           vatNumber?: string
+           iban?: string
+         }>
 
-         Gebruik goedkoop/snel model (bijv. gemini-1.5-flash)
+□ 14.3.2 Definieer extraction prompt
+         lib/prompts/relation-extraction-prompt.ts
 
-□ 16.2.3 Implementeer relation matching
+         """
+         Analyseer dit document en extraheer de informatie van de VERKOPER/LEVERANCIER.
+
+         Geef ALLEEN de volgende JSON terug, zonder andere tekst:
+         {
+           "seller_name": "Naam van de verkoper/leverancier of null",
+           "confidence": 0-100,
+           "kvk_number": "KvK nummer indien zichtbaar of null",
+           "vat_number": "BTW nummer indien zichtbaar of null",
+           "iban": "IBAN indien zichtbaar of null"
+         }
+
+         Let op:
+         - De VERKOPER is degene die de factuur stuurt
+         - Niet de KOPER (degene aan wie gefactureerd wordt)
+         - Normaliseer de naam (verwijder vestigingsplaats, bijv. "Action Arnhem" → "Action")
+         """
+
+□ 14.3.3 Implementeer relation matching
          lib/services/ai/relation-matcher.service.ts
-         - Fuzzy match op naam
-         - Match op KVK/BTW indien aanwezig
-         - Return matched relation of null
 
-□ 16.2.4 Implementeer Step 2: Full Processing
-         lib/services/ai/full-processor.service.ts
-         - Bouw volledige prompt (met hiërarchie)
-         - Stuur naar Gemini 2.5 Pro
-         - Parse JSON response
-         - Valideer tegen schema
+         async matchRelation(params: {
+           administrationId: string
+           extractedData: ExtractedRelationData
+         }): Promise<{
+           relation: Relation | null
+           matchType: 'exact' | 'fuzzy' | 'kvk' | 'vat' | 'iban' | 'none'
+           confidence: number
+         }>
 ```
 
-#### Subtaak 16.3: AI Response Handling
+#### Subtaak 14.4: Full Document Processing (Step 2)
 ```
-□ 16.3.1 Definieer AI response types
-         types/ai-response.ts
-         - Match JSON_SCHEMA uit system prompt
-         - TypeScript interfaces
+□ 14.4.1 Creëer full processor service
+         lib/services/ai/document-processor.service.ts
 
-□ 16.3.2 Implementeer response validator
-         lib/services/ai/response-validator.service.ts
+         async processDocument(params: {
+           documentId: string
+           modelId?: string
+         }): Promise<AIProcessingResult>
+
+□ 14.4.2 Implementeer processing pipeline
+         lib/services/ai/processing-pipeline.ts
+
+         Pipeline:
+         1. Load document from storage
+         2. Convert to processable format (zie Fase 15)
+         3. Step 1: Extract relation (snel model)
+         4. Match relation in database
+         5. Compose full prompt (met hiërarchie)
+         6. Step 2: Full processing (krachtig model)
+         7. Validate response
+         8. Map to booking
+         9. Save results
+
+□ 14.4.3 Implementeer response validator
+         lib/services/ai/response-validator.ts
          - JSON schema validation
-         - Business rules validation
-         - Totals check
+         - Required fields check
+         - Totals consistency
+         - VAT code validation
 
-□ 16.3.3 Implementeer response mapper
-         lib/services/ai/response-mapper.service.ts
-         - Map AI response naar Booking model
-         - Map relatie naar database entity
-         - Map grootboek/btw codes naar entities
-
-□ 16.3.4 Error handling & retry logic
-         lib/services/ai/error-handler.service.ts
-         - Parse errors
-         - Validation errors
-         - Retry with adjusted prompt
+□ 14.4.4 Implementeer response mapper
+         lib/services/ai/response-mapper.ts
+         - Map AI response → Booking entity
+         - Map relation data → Relation entity
+         - Map line items → BookingLine entities
 ```
 
-#### Subtaak 16.4: Background Job Processing
+#### Subtaak 14.5: Background Job Processing
 ```
-□ 16.4.1 Setup BullMQ voor job queue
+□ 14.5.1 Setup BullMQ
          npm install bullmq ioredis
+         lib/queue/queue.ts
 
-□ 16.4.2 Creëer document processing job
+□ 14.5.2 Creëer document processing job
          lib/jobs/process-document.job.ts
-         - Add to queue on upload
-         - Process in background
-         - Update document status
 
-□ 16.4.3 Creëer job worker
+         interface ProcessDocumentJob {
+           documentId: string
+           priority?: 'high' | 'normal' | 'low'
+           retryCount?: number
+         }
+
+□ 14.5.3 Creëer job worker
          lib/workers/document-processor.worker.ts
-         - Consume jobs from queue
-         - Concurrency control
+         - Concurrency: 5 (configureerbaar)
+         - Job progress updates
          - Error handling
 
-□ 16.4.4 Implementeer job status tracking
+□ 14.5.4 Implementeer real-time status
          lib/services/job-status.service.ts
-         - Real-time status updates
-         - WebSocket notifications
+         - SSE endpoint voor status updates
+         - Progress percentage
+         - Error messages
 
-□ 16.4.5 API endpoints voor job status
+□ 14.5.5 API endpoints
          app/api/jobs/[id]/route.ts
-         app/api/jobs/[id]/status/route.ts
+         app/api/jobs/[id]/status/route.ts (SSE)
 ```
 
 ---
 
-## 6. Boekhoudpakket Integraties
+## 6. Document Conversie Pipeline
 
-### FASE 17: Integration Framework
+### FASE 15: File Conversion
 
-#### Subtaak 17.1: Integration Base
+#### Subtaak 15.1: Conversion Service Setup
 ```
-□ 17.1.1 Creëer integration interface
+□ 15.1.1 Creëer conversion service
+         lib/services/conversion/conversion.service.ts
+
+         async convertToProcessableFormat(params: {
+           buffer: Buffer
+           mimeType: string
+           originalName: string
+         }): Promise<{
+           buffer: Buffer
+           mimeType: string
+           pageCount: number
+         }>
+
+□ 15.1.2 Installeer dependencies
+         npm install sharp          # Image processing
+         npm install pdf-lib        # PDF manipulation
+         npm install mammoth        # DOCX to HTML
+         npm install xlsx           # Excel parsing
+         npm install puppeteer      # HTML to PDF (voor DOCX)
+
+□ 15.1.3 Creëer conversion factory
+         lib/services/conversion/conversion-factory.ts
+
+         getConverter(mimeType: string): DocumentConverter
+
+         Supported:
+         - application/pdf → PDFConverter
+         - image/jpeg, image/png → ImageConverter
+         - application/vnd.openxmlformats-officedocument.wordprocessingml.document → DocxConverter
+         - application/vnd.openxmlformats-officedocument.spreadsheetml.sheet → XlsxConverter
+```
+
+#### Subtaak 15.2: PDF Converter
+```
+□ 15.2.1 Implementeer PDF converter
+         lib/services/conversion/converters/pdf.converter.ts
+
+         class PDFConverter implements DocumentConverter {
+           async convert(buffer: Buffer): Promise<ConversionResult> {
+             // PDF is al in juiste formaat
+             // Alleen validatie en page count
+             const pdfDoc = await PDFDocument.load(buffer)
+             return {
+               buffer,
+               mimeType: 'application/pdf',
+               pageCount: pdfDoc.getPageCount()
+             }
+           }
+
+           async toBase64Images(buffer: Buffer): Promise<string[]> {
+             // Convert elke pagina naar PNG voor vision API
+             // Gebruik pdf-to-img of pdf.js
+           }
+         }
+```
+
+#### Subtaak 15.3: Image Converter
+```
+□ 15.3.1 Implementeer Image converter
+         lib/services/conversion/converters/image.converter.ts
+
+         class ImageConverter implements DocumentConverter {
+           async convert(buffer: Buffer): Promise<ConversionResult> {
+             // Optimaliseer afbeelding met Sharp
+             const optimized = await sharp(buffer)
+               .resize(2000, 2000, { fit: 'inside', withoutEnlargement: true })
+               .jpeg({ quality: 85 })
+               .toBuffer()
+
+             return {
+               buffer: optimized,
+               mimeType: 'image/jpeg',
+               pageCount: 1
+             }
+           }
+
+           async toBase64Images(buffer: Buffer): Promise<string[]> {
+             const base64 = buffer.toString('base64')
+             return [`data:image/jpeg;base64,${base64}`]
+           }
+         }
+```
+
+#### Subtaak 15.4: DOCX Converter
+```
+□ 15.4.1 Implementeer DOCX converter
+         lib/services/conversion/converters/docx.converter.ts
+
+         class DocxConverter implements DocumentConverter {
+           async convert(buffer: Buffer): Promise<ConversionResult> {
+             // 1. DOCX → HTML via mammoth
+             const result = await mammoth.convertToHtml({ buffer })
+             const html = result.value
+
+             // 2. HTML → PDF via Puppeteer
+             const browser = await puppeteer.launch({ headless: true })
+             const page = await browser.newPage()
+             await page.setContent(html)
+             const pdfBuffer = await page.pdf({ format: 'A4' })
+             await browser.close()
+
+             // 3. Return PDF
+             const pdfDoc = await PDFDocument.load(pdfBuffer)
+             return {
+               buffer: pdfBuffer,
+               mimeType: 'application/pdf',
+               pageCount: pdfDoc.getPageCount()
+             }
+           }
+         }
+
+□ 15.4.2 Setup Puppeteer voor serverless
+         lib/services/conversion/puppeteer-setup.ts
+         - Chrome/Chromium binary
+         - Sandbox configuratie
+```
+
+#### Subtaak 15.5: XLSX Converter
+```
+□ 15.5.1 Implementeer XLSX converter
+         lib/services/conversion/converters/xlsx.converter.ts
+
+         class XlsxConverter implements DocumentConverter {
+           async convert(buffer: Buffer): Promise<ConversionResult> {
+             // 1. Parse Excel
+             const workbook = XLSX.read(buffer, { type: 'buffer' })
+
+             // 2. Convert to HTML table
+             const html = this.workbookToHtml(workbook)
+
+             // 3. HTML → PDF via Puppeteer
+             // (zelfde als DOCX)
+
+             return {
+               buffer: pdfBuffer,
+               mimeType: 'application/pdf',
+               pageCount: 1
+             }
+           }
+
+           private workbookToHtml(workbook: XLSX.WorkBook): string {
+             // Convert eerste sheet naar HTML tabel
+             // Styling voor readability
+           }
+         }
+```
+
+#### Subtaak 15.6: Conversion Queue
+```
+□ 15.6.1 Creëer conversion job
+         lib/jobs/convert-document.job.ts
+
+         interface ConvertDocumentJob {
+           documentId: string
+         }
+
+□ 15.6.2 Creëer conversion worker
+         lib/workers/conversion.worker.ts
+         - Process conversions
+         - Update document status
+         - Store converted file
+
+□ 15.6.3 Pipeline integratie
+         Upload → Conversion Queue → AI Processing Queue
+```
+
+---
+
+## 7. Boekhoudpakket Integraties
+
+### FASE 16: Integration Framework
+
+#### Subtaak 16.1: Integration Base
+```
+□ 16.1.1 Creëer integration interface
          lib/integrations/accounting-system.interface.ts
 
          interface AccountingSystemIntegration {
-           // Authentication
-           authenticate(): Promise<AuthResult>
-           refreshToken(): Promise<AuthResult>
+           // Connection
+           testConnection(): Promise<boolean>
 
-           // Master Data Sync
-           syncAdministrations(): Promise<Administration[]>
-           syncLedgerAccounts(adminId: string): Promise<LedgerAccount[]>
-           syncTaxCodes(adminId: string): Promise<TaxCode[]>
-           syncPaymentConditions(adminId: string): Promise<PaymentCondition[]>
-           syncRelations(adminId: string): Promise<Relation[]>
+           // Auth
+           getAuthorizationUrl(): string
+           handleCallback(code: string): Promise<Tokens>
+           refreshTokens(): Promise<Tokens>
+
+           // Sync
+           syncAdministrations(): Promise<SyncResult<Administration>>
+           syncLedgerAccounts(adminId: string): Promise<SyncResult<LedgerAccount>>
+           syncTaxCodes(adminId: string): Promise<SyncResult<TaxCode>>
+           syncPaymentConditions(adminId: string): Promise<SyncResult<PaymentCondition>>
+           syncRelations(adminId: string): Promise<SyncResult<Relation>>
 
            // Export
            exportBooking(booking: Booking): Promise<ExportResult>
-
-           // Status
-           getConnectionStatus(): Promise<ConnectionStatus>
+           exportDocument(documentId: string, bookingRef: string): Promise<void>
          }
 
-□ 17.1.2 Creëer integration factory
+□ 16.1.2 Creëer integration factory
          lib/integrations/integration-factory.ts
-         - Return correct provider based on type
 
-□ 17.1.3 Creëer OAuth helper service
+□ 16.1.3 Creëer OAuth helper
          lib/integrations/oauth.service.ts
-         - OAuth 2.0 flow
-         - Token storage (encrypted)
-         - Token refresh
+         - Token encryption
+         - Auto refresh
 ```
 
-#### Subtaak 17.2: Exact Online Integration
+#### Subtaak 16.2: Exact Online
 ```
-□ 17.2.1 Implementeer Exact Online client
+□ 16.2.1 Implementeer Exact client
          lib/integrations/exact/exact-client.ts
-         - API base URL
-         - Authentication headers
-         - Request helpers
 
-□ 17.2.2 Implementeer Exact OAuth flow
+□ 16.2.2 OAuth flow
          lib/integrations/exact/exact-auth.ts
-         - Authorization URL
-         - Token exchange
-         - Refresh token flow
+         app/api/integrations/exact/authorize/route.ts
+         app/api/integrations/exact/callback/route.ts
 
-         OAuth endpoints:
-         - /api/integrations/exact/authorize
-         - /api/integrations/exact/callback
-
-□ 17.2.3 Implementeer master data sync
+□ 16.2.3 Data sync
          lib/integrations/exact/exact-sync.service.ts
 
-         Endpoints:
-         - GET /api/v1/{division}/crm/Accounts (Relaties)
-         - GET /api/v1/{division}/financial/GLAccounts (Grootboek)
-         - GET /api/v1/{division}/vat/VATCodes (BTW codes)
-         - GET /api/v1/{division}/settings/Divisions (Administraties)
-
-□ 17.2.4 Implementeer booking export
+□ 16.2.4 Booking export
          lib/integrations/exact/exact-export.service.ts
-
-         POST /api/v1/{division}/salesentry/SalesEntries
-         POST /api/v1/{division}/purchaseentry/PurchaseEntries
-
-□ 17.2.5 Creëer Exact-specifieke field mappings
-         lib/integrations/exact/exact-mappings.ts
 ```
 
-#### Subtaak 17.3: Twinfield Integration
+#### Subtaak 16.3: Twinfield
 ```
-□ 17.3.1 Implementeer Twinfield client
+□ 16.3.1 Implementeer Twinfield client
          lib/integrations/twinfield/twinfield-client.ts
-         - SOAP/REST client
-         - Authentication
 
-□ 17.3.2 Implementeer Twinfield OAuth
-         lib/integrations/twinfield/twinfield-auth.ts
-
-□ 17.3.3 Implementeer master data sync
-         lib/integrations/twinfield/twinfield-sync.service.ts
-
-□ 17.3.4 Implementeer booking export
-         lib/integrations/twinfield/twinfield-export.service.ts
-
-□ 17.3.5 API endpoints
-         app/api/integrations/twinfield/authorize/route.ts
-         app/api/integrations/twinfield/callback/route.ts
-         app/api/integrations/twinfield/sync/route.ts
+□ 16.3.2 OAuth flow
+□ 16.3.3 Data sync
+□ 16.3.4 Booking export
 ```
 
-#### Subtaak 17.4: E-Boekhouden Integration
+#### Subtaak 16.4: E-Boekhouden
 ```
-□ 17.4.1 Implementeer E-Boekhouden client
+□ 16.4.1 Implementeer E-Boekhouden client
          lib/integrations/eboekhouden/eboekhouden-client.ts
 
-□ 17.4.2 Implementeer authenticatie
-         lib/integrations/eboekhouden/eboekhouden-auth.ts
-         - API key based
-
-□ 17.4.3 Implementeer master data sync
-         lib/integrations/eboekhouden/eboekhouden-sync.service.ts
-
-□ 17.4.4 Implementeer booking export
-         lib/integrations/eboekhouden/eboekhouden-export.service.ts
-
-□ 17.4.5 API endpoints
-         app/api/integrations/eboekhouden/connect/route.ts
-         app/api/integrations/eboekhouden/sync/route.ts
+□ 16.4.2 API key authentication
+□ 16.4.3 Data sync
+□ 16.4.4 Booking export
 ```
 
-#### Subtaak 17.5: Integration UI
+#### Subtaak 16.5: Integration UI
 ```
-□ 17.5.1 Creëer integratie settings pagina
-         app/(dashboard)/settings/integrations/page.tsx
-
-□ 17.5.2 Implementeer connection wizard
+□ 16.5.1 Connection wizard
          components/integrations/connection-wizard.tsx
-         - Select accounting system
-         - OAuth flow
-         - Test connection
-         - Initial sync
 
-□ 17.5.3 Implementeer sync status dashboard
+□ 16.5.2 Sync status dashboard
          components/integrations/sync-status.tsx
-         - Last sync time
-         - Sync errors
-         - Manual sync button
 
-□ 17.5.4 Implementeer sync scheduling
-         lib/services/sync-scheduler.service.ts
-         - Automatic daily sync
-         - Configurable schedule
+□ 16.5.3 Settings pagina
+         app/(dashboard)/settings/integrations/page.tsx
 ```
 
 ---
 
-## 7. Import/Export Functionaliteit
+## 8. Import/Export Functionaliteit
 
-### FASE 18: Data Import
+### FASE 17: Data Import
 
-#### Subtaak 18.1: Import Framework
+#### Subtaak 17.1: Import Framework
 ```
-□ 18.1.1 Creëer import service base
+□ 17.1.1 Creëer import service
          lib/services/import/import.service.ts
 
-         interface ImportService {
-           validateFile(file: File): Promise<ValidationResult>
-           parseFile(file: File): Promise<ParsedData>
-           mapToEntities(data: ParsedData): Promise<MappedEntities>
-           import(entities: MappedEntities): Promise<ImportResult>
-         }
-
-□ 18.1.2 Creëer import job voor async verwerking
+□ 17.1.2 Import job voor async
          lib/jobs/import.job.ts
 ```
 
-#### Subtaak 18.2: Zenvoices Import
+#### Subtaak 17.2: Source-Specific Importers
 ```
-□ 18.2.1 Analyseer Zenvoices export format
-         - XML/JSON structuur
-         - Veld mappings
+□ 17.2.1 Zenvoices import
+         lib/services/import/zenvoices/
 
-□ 18.2.2 Implementeer Zenvoices parser
-         lib/services/import/zenvoices-parser.ts
+□ 17.2.2 Basecone import
+         lib/services/import/basecone/
 
-□ 18.2.3 Implementeer Zenvoices mapper
-         lib/services/import/zenvoices-mapper.ts
-         - Map naar Document model
-         - Map naar Booking model
-         - Map naar Relation model
+□ 17.2.3 Exact Online export import
+         lib/services/import/exact-export/
 
-□ 18.2.4 Creëer Zenvoices import wizard
-         components/import/zenvoices-import.tsx
-```
+□ 17.2.4 Yuki import
+         lib/services/import/yuki/
 
-#### Subtaak 18.3: Basecone Import
-```
-□ 18.3.1 Analyseer Basecone export format
-
-□ 18.3.2 Implementeer Basecone parser
-         lib/services/import/basecone-parser.ts
-
-□ 18.3.3 Implementeer Basecone mapper
-         lib/services/import/basecone-mapper.ts
-
-□ 18.3.4 Creëer Basecone import wizard
-         components/import/basecone-import.tsx
+□ 17.2.5 Generic CSV/Excel import
+         lib/services/import/csv/
+         - Column mapping UI
+         - Preview
 ```
 
-#### Subtaak 18.4: Generic CSV/Excel Import
+#### Subtaak 17.3: Document Archive Import
 ```
-□ 18.4.1 Implementeer CSV parser
-         lib/services/import/csv-parser.ts
-         npm install papaparse
-
-□ 18.4.2 Implementeer Excel parser
-         lib/services/import/excel-parser.ts
-         npm install xlsx
-
-□ 18.4.3 Creëer column mapping interface
-         components/import/column-mapper.tsx
-         - Auto-detect columns
-         - Manual mapping
-         - Preview data
-
-□ 18.4.4 Creëer generic import wizard
-         components/import/generic-import.tsx
-```
-
-#### Subtaak 18.5: Document Archive Import
-```
-□ 18.5.1 Implementeer bulk PDF import
-         lib/services/import/pdf-bulk-import.ts
-         - ZIP file upload
-         - Extract PDFs
+□ 17.3.1 Bulk PDF import
+         lib/services/import/pdf-archive/
+         - ZIP upload
          - Match met booking data
 
-□ 18.5.2 Creëer PDF archive import wizard
-         components/import/pdf-archive-import.tsx
-         - Upload ZIP
-         - Mapping rules
-         - Preview matches
+□ 17.3.2 Import wizard UI
+         components/import/import-wizard.tsx
 ```
 
-#### Subtaak 18.6: Import UI
+### FASE 18: Data Export
+
+#### Subtaak 18.1: Export Services
 ```
-□ 18.6.1 Creëer import pagina
-         app/(dashboard)/import/page.tsx
+□ 18.1.1 PDF/ZIP export
+         lib/services/export/document-export.ts
 
-□ 18.6.2 Implementeer import source selector
-         components/import/source-selector.tsx
-         - Zenvoices
-         - Basecone
-         - Exact Online export
-         - Yuki
-         - Generic CSV/Excel
+□ 18.1.2 Excel/CSV export
+         lib/services/export/data-export.ts
 
-□ 18.6.3 Implementeer import progress tracker
-         components/import/import-progress.tsx
-         - Progress bar
-         - Errors/warnings
-         - Summary
-
-□ 18.6.4 API endpoints
-         app/api/import/upload/route.ts
-         app/api/import/[jobId]/status/route.ts
-         app/api/import/[jobId]/confirm/route.ts
-```
-
-### FASE 19: Data Export
-
-#### Subtaak 19.1: Export Service
-```
-□ 19.1.1 Creëer export service
-         lib/services/export/export.service.ts
-
-□ 19.1.2 Implementeer PDF export
-         lib/services/export/pdf-export.ts
-         - Single document download
-         - Bulk download (ZIP)
-
-□ 19.1.3 Implementeer Excel export
-         lib/services/export/excel-export.ts
-         - Bookings export
-         - Archive export
-
-□ 19.1.4 Implementeer CSV export
-         lib/services/export/csv-export.ts
-```
-
-#### Subtaak 19.2: Accounting Export
-```
-□ 19.2.1 Implementeer accounting export service
-         lib/services/export/accounting-export.service.ts
-         - Queue bookings for export
-         - Send to accounting system
-         - Handle errors
-         - Update status
-
-□ 19.2.2 Implementeer export scheduler
-         lib/jobs/accounting-export.job.ts
-         - Batch export
-         - Retry failed exports
-
-□ 19.2.3 API endpoints
-         app/api/export/accounting/route.ts
-         app/api/export/accounting/[id]/retry/route.ts
+□ 18.1.3 Accounting export
+         lib/services/export/accounting-export.ts
 ```
 
 ---
 
-## 8. Security & Authentication
+## 9. Security & Authentication
 
-### FASE 20: Security Implementation
+### FASE 19: Security Implementation
 
-#### Subtaak 20.1: Authentication Enhancements
+#### Subtaak 19.1: Authentication
 ```
-□ 20.1.1 Implementeer two-factor authentication
+□ 19.1.1 Two-factor authentication
          lib/auth/2fa.service.ts
-         - TOTP (Google Authenticator)
-         - SMS backup (optioneel)
 
-□ 20.1.2 Implementeer password policies
+□ 19.1.2 Password policies
          lib/auth/password-policy.ts
-         - Minimum length
-         - Complexity requirements
-         - Password history
 
-□ 20.1.3 Implementeer session management
+□ 19.1.3 Session management
          lib/auth/session.service.ts
-         - Active sessions list
-         - Remote logout
-         - Session timeout
 ```
 
-#### Subtaak 20.2: Authorization & Access Control
+#### Subtaak 19.2: Authorization
 ```
-□ 20.2.1 Implementeer permission system
+□ 19.2.1 Permission system
          lib/auth/permissions.ts
 
-         Permissions:
-         - documents:read, documents:write, documents:delete
-         - bookings:read, bookings:write, bookings:approve
-         - relations:read, relations:write
-         - settings:read, settings:write
-         - admin:system_prompt (SUPER_ADMIN only)
-
-□ 20.2.2 Implementeer permission middleware
-         middleware/permission.middleware.ts
-
-□ 20.2.3 Implementeer row-level security
+□ 19.2.2 Row-level security
          lib/prisma/extensions/rls.ts
-         - Tenant isolation
-         - Administration isolation
 ```
 
-#### Subtaak 20.3: Audit Logging
+#### Subtaak 19.3: Audit & Compliance
 ```
-□ 20.3.1 Creëer audit log model
-         model AuditLog {
-           id            String   @id @default(cuid())
-           userId        String
-           action        String   // CREATE, UPDATE, DELETE, VIEW
-           entityType    String   // Document, Booking, Relation
-           entityId      String
-           changes       Json?    // Before/after values
-           ipAddress     String?
-           userAgent     String?
-           createdAt     DateTime @default(now())
-         }
-
-□ 20.3.2 Implementeer audit service
+□ 19.3.1 Audit logging
          lib/services/audit.service.ts
-         - Log all data changes
-         - Log sensitive actions
 
-□ 20.3.3 Creëer audit log viewer
-         components/admin/audit-log-viewer.tsx
-```
-
-#### Subtaak 20.4: Data Protection
-```
-□ 20.4.1 Implementeer encryption at rest
-         lib/security/encryption.ts
-         - Encrypt sensitive fields
-         - Key management
-
-□ 20.4.2 Implementeer data retention policies
-         lib/services/data-retention.service.ts
-         - Auto-delete old documents
-         - Archive policies
-
-□ 20.4.3 Implementeer GDPR compliance features
+□ 19.3.2 GDPR compliance
          lib/services/gdpr.service.ts
-         - Data export
-         - Data deletion
-         - Consent management
+
+□ 19.3.3 Data retention
+         lib/services/data-retention.service.ts
+```
+
+---
+
+## 10. Monitoring & Operations
+
+### FASE 20: Observability
+
+#### Subtaak 20.1: Logging & Monitoring
+```
+□ 20.1.1 Structured logging
+         npm install pino pino-pretty
+         lib/logger.ts
+
+□ 20.1.2 Error tracking
+         npm install @sentry/nextjs
+         sentry.client.config.ts
+         sentry.server.config.ts
+
+□ 20.1.3 Performance monitoring
+         - API response times
+         - AI processing times
+         - Queue metrics
+
+□ 20.1.4 Health checks
+         app/api/health/route.ts
+         - Database connectivity
+         - Redis connectivity
+         - S3 connectivity
+         - OpenRouter connectivity
+```
+
+#### Subtaak 20.2: Analytics Dashboard
+```
+□ 20.2.1 Usage statistics
+         - Documents processed
+         - AI costs per tenant
+         - Error rates
+
+□ 20.2.2 Admin dashboard
+         app/(admin)/analytics/page.tsx
 ```
 
 ---
 
 ## Samenvatting: Totaal Aantal Subtaken
 
-| Fase | Beschrijving | Aantal Subtaken |
-|------|--------------|-----------------|
-| 1 | Project Setup | 15 |
+| Fase | Beschrijving | Subtaken |
+|------|--------------|----------|
+| 1 | Project Setup | 17 |
 | 2 | Multi-Tenant Architecture | 15 |
-| 3 | Master Data Models | 17 |
+| 3 | Master Data Models | 20 |
 | 4 | Document Management | 14 |
-| 5 | Booking Management | 13 |
-| 6 | Journal Management | 3 |
-| 7 | Core UI Components | 10 |
-| 8 | Dashboard Page | 5 |
-| 9 | Upload & Inbox Page | 12 |
-| 10 | Bookings Page | 20 |
-| 11 | Relation Management | 6 |
-| 12 | Prompt Management | 12 |
-| 13 | Authorization Page | 4 |
-| 14 | Archive Page | 4 |
-| 15 | Administration Pages | 6 |
-| 16 | AI Service Implementation | 17 |
-| 17 | Integration Framework | 20 |
-| 18 | Data Import | 18 |
-| 19 | Data Export | 7 |
-| 20 | Security | 12 |
-| **TOTAAL** | | **~230 subtaken** |
+| 5 | Booking Management | 15 |
+| 6 | Core UI Components | 10 |
+| 7 | Dashboard Page | 5 |
+| 8 | Inbox Page | 12 |
+| 9 | Bookings Page | 18 |
+| 10 | Relation Management | 4 |
+| 11 | Prompt Management | 9 |
+| 12 | Authorization & Archive | 8 |
+| 13 | Administration Pages | 2 |
+| 14 | OpenRouter AI Service | 17 |
+| 15 | Document Conversion | 11 |
+| 16 | Boekhoudpakket Integraties | 15 |
+| 17 | Data Import | 8 |
+| 18 | Data Export | 3 |
+| 19 | Security | 9 |
+| 20 | Monitoring | 6 |
+| **TOTAAL** | | **~258 subtaken** |
 
 ---
 
@@ -2126,73 +2546,63 @@
 
 ### Sprint 1: Foundation (Week 1-2)
 - Fase 1: Project Setup
-- Fase 2.1-2.2: Tenant & User models
-- Fase 7.1-7.2: Layout & UI components
+- Fase 2: Multi-Tenant basics
+- Fase 6: Core UI Components
 
-### Sprint 2: Core Data Models (Week 3-4)
-- Fase 2.3: Administration model
-- Fase 3: All master data models
-- Fase 6: Journal model
+### Sprint 2: Data Models (Week 3-4)
+- Fase 3: Master Data Models
+- Fase 5: Booking Model (basis)
 
-### Sprint 3: Document Processing (Week 5-6)
-- Fase 4: Document management
-- Fase 8: Dashboard
-- Fase 9: Inbox page
+### Sprint 3: Document Pipeline (Week 5-6)
+- Fase 4: Document Management
+- Fase 15: Document Conversion
+- Fase 7-8: Dashboard & Inbox
 
 ### Sprint 4: AI Integration (Week 7-8)
-- Fase 16: Complete AI service
-- Fase 12: Prompt management system
+- Fase 14: OpenRouter AI Service (compleet)
+- Fase 11: Prompt Management
 
-### Sprint 5: Booking Flow (Week 9-10)
-- Fase 5: Booking management
-- Fase 10: Bookings page (split-screen)
-- Fase 11: Relation modal
+### Sprint 5: Core Flow (Week 9-10)
+- Fase 9: Bookings Page
+- Fase 10: Relation Management
+- Fase 5: Booking Service (compleet)
 
 ### Sprint 6: Authorization & Archive (Week 11-12)
-- Fase 13: Authorization page
-- Fase 14: Archive page
+- Fase 12: Authorization & Archive
+- Fase 13: Administration Pages
 
 ### Sprint 7: Integrations (Week 13-14)
-- Fase 17: Accounting system integrations
+- Fase 16: Boekhoudpakket Integraties
 
-### Sprint 8: Import/Export & Polish (Week 15-16)
-- Fase 18: Import functionality
-- Fase 19: Export functionality
-- Fase 15: Administration pages
+### Sprint 8: Import/Export (Week 15-16)
+- Fase 17: Data Import
+- Fase 18: Data Export
 
-### Sprint 9: Security & Launch (Week 17-18)
-- Fase 20: Security implementation
+### Sprint 9: Security & Polish (Week 17-18)
+- Fase 19: Security
+- Fase 20: Monitoring
 - Testing & bug fixes
-- Documentation
 
 ---
 
-## Technische Notities
+## Technische Beslissingen
 
-### Database Indexering
-Zorg voor indexes op:
-- `Document.administrationId, status`
-- `Booking.administrationId, status`
-- `Relation.administrationId, searchName`
-- `AuditLog.createdAt, entityType`
+### Waarom OpenRouter?
+1. **Eén API, meerdere modellen** - Admin kan makkelijk switchen
+2. **Fallback support** - Automatisch naar ander model bij errors
+3. **Cost tracking** - Centrale plek voor usage/kosten
+4. **Nieuwste modellen** - Snel toegang tot nieuwe releases
 
-### Caching Strategie
-- Redis voor session data
-- Redis voor job queue
-- React Query voor client-side caching
-- CDN voor statische assets
+### Waarom aparte modellen voor extraction vs processing?
+1. **Kosten optimalisatie** - Simpele taak = goedkoop model
+2. **Snelheid** - Extraction moet snel voor UX
+3. **Flexibiliteit** - Verschillende use cases
 
-### Error Handling
-- Sentry voor error tracking
-- Structured logging
-- User-friendly error messages
-
-### Testing Strategy
-- Unit tests: Jest
-- Integration tests: Playwright
-- API tests: Supertest
-- E2E tests: Cypress
+### Waarom document conversie?
+1. **Uniformiteit** - Alle AI krijgt zelfde format
+2. **Vision support** - Niet alle modellen supporten alle formats
+3. **Kwaliteit** - Geoptimaliseerde images = betere OCR
 
 ---
 
-*Dit plan is ontworpen om door kleinere AI-modellen stap voor stap uitgevoerd te worden. Elke subtaak is concreet, afgebakend en onafhankelijk uitvoerbaar.*
+*Dit plan is ontworpen voor implementatie door AI-modellen. Elke subtaak is concreet, afgebakend en onafhankelijk uitvoerbaar.*
