@@ -1,0 +1,176 @@
+[
+  {
+    "isInvoice": true,
+    "isRightJournal": true,
+    "isReadable": true,
+    "seller_information": {
+      "name": {
+        "value": "Stiho",
+        "confidence": 95
+      },
+      "address": {
+        "street": {
+          "value": "Ceintuurbaan",
+          "confidence": 100
+        },
+        "number": {
+          "value": "121",
+          "confidence": 100
+        },
+        "postal_code": {
+          "value": "3051 KA",
+          "confidence": 100
+        },
+        "city": {
+          "value": "Rotterdam",
+          "confidence": 100
+        },
+        "country_code": {
+          "value": "NL",
+          "confidence": 100
+        }
+      },
+      "chamber_of_commerce_number": {
+        "value": "30212830",
+        "confidence": 100
+      },
+      "iban_number": {
+        "value": "NL18INGB0105635448",
+        "confidence": 100
+      }
+    },
+    "buyer_information": {
+      "name": {
+        "value": "SOI 3 B.V.",
+        "confidence": 90
+      },
+      "address": {
+        "street": {
+          "value": null,
+          "confidence": 100
+        },
+        "number": {
+          "value": null,
+          "confidence": 100
+        },
+        "postal_code": {
+          "value": null,
+          "confidence": 100
+        },
+        "city": {
+          "value": null,
+          "confidence": 100
+        },
+        "country_code": {
+          "value": null,
+          "confidence": 100
+        }
+      },
+      "chamber_of_commerce_number": {
+        "value": null,
+        "confidence": 100
+      },
+      "iban_number": {
+        "value": null,
+        "confidence": 100
+      }
+    },
+    "invoice_details": {
+      "invoice_date": {
+        "value": "2026-01-09T00:00:00Z",
+        "confidence": 100
+      },
+      "due_date": {
+        "value": "2026-01-09T00:00:00Z",
+        "confidence": 100
+      },
+      "invoice_number": {
+        "value": "026007702",
+        "confidence": 100
+      },
+      "payment_condition": {
+        "value": "00",
+        "confidence": 70
+      }
+    },
+    "financials": {
+      "currency": {
+        "value": "EUR",
+        "confidence": 100
+      },
+      "total_net_amount": {
+        "value": 10.48,
+        "confidence": 100
+      },
+      "total_vat_amount": {
+        "value": 2.2,
+        "confidence": 100
+      },
+      "grand_total": {
+        "value": 12.68,
+        "confidence": 100
+      },
+      "suggested_ledger_account": {
+        "value": "4685",
+        "description": "Klein Inventaris",
+        "confidence": 95
+      },
+      "vat_breakdown": [
+        {
+          "vat_rate": {
+            "value": 0.21,
+            "confidence": 100
+          },
+          "net_amount": {
+            "value": 10.48,
+            "confidence": 100
+          },
+          "vat_amount": {
+            "value": 2.2,
+            "confidence": 100
+          }
+        }
+      ],
+      "invoice_lines": [
+        {
+          "description": {
+            "value": "Stiho",
+            "confidence": 95
+          },
+          "net_amount": {
+            "value": 10.48,
+            "confidence": 100
+          },
+          "vat_amount": {
+            "value": 2.2,
+            "confidence": 100
+          },
+          "vat_rate": {
+            "value": 0.21,
+            "confidence": 100
+          },
+          "suggested_vat_code": {
+            "value": "HOOG_INK_21",
+            "description": "BTW hoog, inkopen 21%",
+            "confidence": 100
+          },
+          "suggested_ledger_account": {
+            "value": "4685",
+            "description": "Klein Inventaris",
+            "confidence": 95
+          },
+          "isReversedChargeVAT": false,
+          "accrual": {
+            "value": false,
+            "from": null,
+            "till": null
+          },
+          "reasoning": {
+            "value": "Regels geconsolideerd op basis van btw-tarief. Grootboekrekening gekozen op basis van product (schroeven) als klein inventaris. Btw-code gekozen voor binnenlandse inkoop hoog tarief.",
+            "confidence": 100
+          }
+        }
+      ]
+    }
+  }
+]
